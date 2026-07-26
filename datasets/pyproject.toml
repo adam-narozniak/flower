@@ -93,9 +93,6 @@ packages = ["flwr_datasets"]
 [tool.hatch.build.targets.sdist]
 include = ["README.md", "pyproject.toml", "flwr_datasets/**"]
 
-[tool.hatch.build]
-exclude = ["/flwr_datasets/**/*_test.py"]
-
 [tool.isort]
 line_length = 88
 indent = "    "
@@ -115,7 +112,7 @@ disable = "duplicate-code,too-few-public-methods,useless-import-alias"
 [tool.pytest.ini_options]
 minversion = "6.2"
 addopts = "-qq"
-testpaths = ["./"]
+testpaths = ["./tests/"]
 
 [tool.mypy]
 strict = true
