@@ -170,6 +170,38 @@ def test_allow_smaller_accepts_group_larger_than_unique_ids() -> None:
     _assert_grouping(partitioner, [["a", "b", "c"]])
 
 
+def test_load_first_and_metadata_first_are_equivalent() -> None:
+    """Keep lazy preparation independent of which public API is used first."""
+    natural_ids = ["d", "b", "a", "c", "e"]
+    load_first = _create_partitioner(
+        natural_ids,
+        group_size=2,
+        mode="allow-smaller",
+        sort_unique_ids=False,
+    )
+    metadata_first = _create_partitioner(
+        natural_ids,
+        group_size=2,
+        mode="allow-smaller",
+        sort_unique_ids=False,
+    )
+
+    load_first_partition = load_first.load_partition(0)
+    assert metadata_first.num_partitions == 3
+    metadata_first_partition = metadata_first.load_partition(0)
+
+    assert (
+        load_first.partition_id_to_natural_ids
+        == metadata_first.partition_id_to_natural_ids
+    )
+    assert (
+        load_first.natural_id_to_partition_id
+        == metadata_first.natural_id_to_partition_id
+    )
+    assert list(load_first_partition) == list(metadata_first_partition)
+    assert list(load_first.load_partition(0)) == list(load_first_partition)
+
+
 @pytest.mark.parametrize("group_size", [0, -1])
 def test_group_size_must_be_positive(group_size: int) -> None:
     """Reject non-positive group sizes at construction."""

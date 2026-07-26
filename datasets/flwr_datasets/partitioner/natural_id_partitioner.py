@@ -58,30 +58,77 @@ class NaturalIdPartitioner(Partitioner):
     def __init__(
         self,
         partition_by: str,
-    ):
+    ) -> None:
         super().__init__()
+        self._partition_by = partition_by
+
         self._partition_id_to_natural_id: dict[int, str] = {}
         self._natural_id_to_partition_id: dict[str, int] = {}
         self._partition_id_to_indices: dict[int, NDArrayInt] = {}
-        self._partition_by = partition_by
 
-    def _create_int_partition_id_to_natural_id(self) -> None:
-        """Create a mapping from int indices to unique client ids from dataset.
+    def load_partition(self, partition_id: int) -> datasets.Dataset:
+        """Load a single partition corresponding to a single `partition_id`.
 
-        Natural ids come from the column specified in `partition_by`.
+        The choice of the partition is based on unique integers assigned to each
+        natural id present in the dataset in the `partition_by` column.
+
+        Parameters
+        ----------
+        partition_id : int
+            the index that corresponds to the requested partition
+
+        Returns
+        -------
+        dataset_partition : Dataset
+            single dataset partition
         """
+        self._determine_partition_id_to_indices_if_needed()
+        return self.dataset.select(self._partition_id_to_indices[partition_id])
+
+    @property
+    def num_partitions(self) -> int:
+        """Total number of partitions."""
+        self._determine_natural_id_mappings_if_needed()
+        return len(self._partition_id_to_natural_id)
+
+    @property
+    def partition_id_to_natural_id(self) -> dict[int, str]:
+        """Node id to corresponding natural id present.
+
+        Natural ids are the unique values in `partition_by` column in dataset.
+        """
+        return self._partition_id_to_natural_id
+
+    @partition_id_to_natural_id.setter
+    def partition_id_to_natural_id(self, value: dict[int, str]) -> None:
+        """Set the partition_id_to_natural_id property."""
+        raise AttributeError(
+            "Setting the partition_id_to_natural_id dictionary is not allowed."
+        )
+
+    def _determine_natural_id_mappings_if_needed(self) -> None:
+        """Create both directions of the natural ID mapping when absent."""
+        if self._partition_id_to_natural_id:
+            return
+        self._create_partition_id_to_natural_id()
+        self._create_natural_id_to_partition_id()
+
+    def _determine_partition_id_to_indices_if_needed(self) -> None:
+        """Create the partition-to-row-index mapping when absent."""
+        self._determine_natural_id_mappings_if_needed()
+        if self._partition_id_to_indices:
+            return
+        self._create_partition_id_to_indices()
+
+    def _create_partition_id_to_natural_id(self) -> None:
+        """Create a mapping from partition IDs to natural IDs from the dataset."""
         unique_natural_ids = sorted(self.dataset.unique(self._partition_by))
         self._partition_id_to_natural_id = dict(
             zip(range(len(unique_natural_ids)), unique_natural_ids, strict=False)
         )
 
-    def _create_natural_id_to_int_partition_id(self) -> None:
-        """Create a mapping from unique client ids from dataset to int indices.
-
-        Natural ids come from the column specified in `partition_by`. This object is
-        inverse of the `self._partition_id_to_natural_id`. This method assumes that
-        `self._partition_id_to_natural_id` already exist.
-        """
+    def _create_natural_id_to_partition_id(self) -> None:
+        """Create the inverse of the partition-to-natural-ID mapping."""
         self._natural_id_to_partition_id = {
             value: key for key, value in self._partition_id_to_natural_id.items()
         }
@@ -101,51 +148,3 @@ class NaturalIdPartitioner(Partitioner):
             self._natural_id_to_partition_id[natural_id]: indices
             for natural_id, indices in natural_id_to_indices.items()
         }
-
-    def load_partition(self, partition_id: int) -> datasets.Dataset:
-        """Load a single partition corresponding to a single `partition_id`.
-
-        The choice of the partition is based on unique integers assigned to each
-        natural id present in the dataset in the `partition_by` column.
-
-        Parameters
-        ----------
-        partition_id : int
-            the index that corresponds to the requested partition
-
-        Returns
-        -------
-        dataset_partition : Dataset
-            single dataset partition
-        """
-        if len(self._partition_id_to_natural_id) == 0:
-            self._create_int_partition_id_to_natural_id()
-            self._create_natural_id_to_int_partition_id()
-
-        if len(self._partition_id_to_indices) == 0:
-            self._create_partition_id_to_indices()
-
-        return self.dataset.select(self._partition_id_to_indices[partition_id])
-
-    @property
-    def num_partitions(self) -> int:
-        """Total number of partitions."""
-        if len(self._partition_id_to_natural_id) == 0:
-            self._create_int_partition_id_to_natural_id()
-            self._create_natural_id_to_int_partition_id()
-        return len(self._partition_id_to_natural_id)
-
-    @property
-    def partition_id_to_natural_id(self) -> dict[int, str]:
-        """Node id to corresponding natural id present.
-
-        Natural ids are the unique values in `partition_by` column in dataset.
-        """
-        return self._partition_id_to_natural_id
-
-    @partition_id_to_natural_id.setter
-    def partition_id_to_natural_id(self, value: dict[int, str]) -> None:
-        """Set the partition_id_to_natural_id property."""
-        raise AttributeError(
-            "Setting the partition_id_to_natural_id dictionary is not allowed."
-        )
