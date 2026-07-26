@@ -46,5 +46,3 @@ class SquarePartitioner(IdToSizeFncPartitioner):
         super().__init__(
             num_partitions=num_partitions, partition_id_to_size_fn=np.square
         )
-        if num_partitions <= 0:
-            raise ValueError("The number of partitions must be greater than zero.")
