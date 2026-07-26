@@ -57,42 +57,48 @@ mocked_natural_id_datasets = [
     "flwrlabs/ambient-acoustic-context",
 ]
 
+_LOCAL_DATASET_CASES: list[tuple[str, str | None, str]] = [
+    # Image
+    ("cifar100", "test", ""),
+    # Note: there's also the extra split and full_numbers subset
+    ("svhn", "test", "cropped_digits"),
+    # Text
+    ("sentiment140", "test", ""),  # aka twitter
+    # Audio
+    ("speech_commands", "test", "v0.01"),
+]
+
+_EXTERNAL_DATASET_CASES: list[tuple[str, str | None, str]] = [
+    # Downloaded image datasets
+    ("mnist", "test", ""),
+    ("cifar10", "test", ""),
+    ("fashion_mnist", "test", ""),
+    ("sasha/dog-food", "test", ""),
+    ("zh-plus/tiny-imagenet", "valid", ""),
+    ("Mike0307/MNIST-M", "test", ""),
+    ("flwrlabs/usps", "test", ""),
+    # Downloaded tabular datasets
+    ("scikit-learn/adult-census-income", None, ""),
+    ("jlh/uci-mushrooms", None, ""),
+    ("scikit-learn/iris", None, ""),
+    # Partially downloaded image datasets
+    ("flwrlabs/pacs", None, ""),
+    ("flwrlabs/cinic10", "test", ""),
+    ("flwrlabs/caltech101", None, ""),
+    ("flwrlabs/office-home", None, ""),
+    ("flwrlabs/fed-isic2019", "test", ""),
+]
+
+_DATASET_CASES: list[tuple[str, str | None, str, object]] = [
+    (*dataset_case, []) for dataset_case in _LOCAL_DATASET_CASES
+] + [(*dataset_case, pytest.mark.external) for dataset_case in _EXTERNAL_DATASET_CASES]
+
 
 @parameterized_class(
-    ("dataset_name", "test_split", "subset"),
-    [
-        # Downloaded
-        # Image
-        ("mnist", "test", ""),
-        ("cifar10", "test", ""),
-        ("fashion_mnist", "test", ""),
-        ("sasha/dog-food", "test", ""),
-        ("zh-plus/tiny-imagenet", "valid", ""),
-        ("Mike0307/MNIST-M", "test", ""),
-        ("flwrlabs/usps", "test", ""),
-        # Tabular
-        ("scikit-learn/adult-census-income", None, ""),
-        ("jlh/uci-mushrooms", None, ""),
-        ("scikit-learn/iris", None, ""),
-        # Mocked by local recreation
-        # Image
-        ("cifar100", "test", ""),
-        # Note: there's also the extra split and full_numbers subset
-        ("svhn", "test", "cropped_digits"),
-        # Text
-        ("sentiment140", "test", ""),  # aka twitter
-        # Audio
-        ("speech_commands", "test", "v0.01"),
-        # Mocked by partial download
-        # Image
-        ("flwrlabs/pacs", None, ""),
-        ("flwrlabs/cinic10", "test", ""),
-        ("flwrlabs/caltech101", None, ""),
-        ("flwrlabs/office-home", None, ""),
-        ("flwrlabs/fed-isic2019", "test", ""),
-    ],
+    ("dataset_name", "test_split", "subset", "pytestmark"),
+    _DATASET_CASES,
 )
-class BaseFederatedDatasetsTest(unittest.TestCase):
+class FederatedDatasetBehaviorTest(unittest.TestCase):
     """Test Real/Mocked Datasets used in FederatedDatasets.
 
     The setUp method mocks the dataset download via datasets.load_dataset if it is in
@@ -100,7 +106,7 @@ class BaseFederatedDatasetsTest(unittest.TestCase):
     """
 
     dataset_name = ""
-    test_split = ""
+    test_split: str | None = ""
     subset = ""
 
     def setUp(self) -> None:
@@ -110,6 +116,7 @@ class BaseFederatedDatasetsTest(unittest.TestCase):
         download is mocked.
         """
         if self.dataset_name in mocked_datasets:
+            assert self.test_split is not None
             self.patcher = patch("datasets.load_dataset")
             self.mock_load_dataset = self.patcher.start()
             self.mock_load_dataset.return_value = _load_mocked_dataset(
@@ -518,6 +525,7 @@ class PartitionersSpecificationForFederatedDatasets(unittest.TestCase):
 class NaturalIdPartitionerIntegrationTest(unittest.TestCase):
     """General FederatedDataset tests with NaturalIdPartitioner."""
 
+    pytestmark = pytest.mark.external
     dataset_name = ""
     test_split = ""
     subset = ""
@@ -599,6 +607,7 @@ class IncorrectUsageFederatedDatasets(unittest.TestCase):
         ):
             fds.load_partition(0)
 
+    @pytest.mark.external
     def test_no_partitioner_for_split(self) -> None:
         """Test using load_partition with missing partitioner."""
         dataset_fds = FederatedDataset(dataset="mnist", partitioners={"train": 100})
@@ -606,6 +615,7 @@ class IncorrectUsageFederatedDatasets(unittest.TestCase):
         with pytest.raises(ValueError):
             dataset_fds.load_partition(0, "test")
 
+    @pytest.mark.external
     def test_no_split_in_the_dataset(self) -> None:
         """Test using load_partition with non-existent split name."""
         dataset_fds = FederatedDataset(
@@ -615,6 +625,7 @@ class IncorrectUsageFederatedDatasets(unittest.TestCase):
         with pytest.raises(ValueError):
             dataset_fds.load_partition(0, "non-existent-split")
 
+    @pytest.mark.external
     def test_cannot_use_the_old_split_names(self) -> None:
         """Test if the initial split names can not be used."""
         datasets.load_dataset("mnist")
@@ -626,6 +637,7 @@ class IncorrectUsageFederatedDatasets(unittest.TestCase):
         with self.assertRaises(ValueError):
             fds.load_partition(0, "train")
 
+    @pytest.mark.external
     def test_use_load_dataset_kwargs(self) -> None:
         """Test if the FederatedDataset raises with incorrect load_dataset_kwargs.
 

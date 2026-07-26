@@ -111,7 +111,9 @@ disable = "duplicate-code,too-few-public-methods,useless-import-alias"
 
 [tool.pytest.ini_options]
 minversion = "6.2"
-addopts = "-qq"
+addopts = '-qq -m "not external"'
+markers = ["external: requires network access or a live external dataset"]
+strict_markers = true
 testpaths = ["./tests/"]
 
 [tool.mypy]

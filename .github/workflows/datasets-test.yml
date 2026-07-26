@@ -83,7 +83,12 @@ jobs:
           else
             echo "Skipping Hugging Face login stage (HF_TOKEN not set)"
           fi
-      - name: Test (formatting + unit tests)
+      - name: Test (formatting + local tests)
         run: |
           cd datasets
           uv run --no-sync ./dev/test.sh
+      - name: Test external dataset compatibility
+        if: matrix.python == '3.11'
+        run: |
+          cd datasets
+          uv run --no-sync python -m pytest -m external
