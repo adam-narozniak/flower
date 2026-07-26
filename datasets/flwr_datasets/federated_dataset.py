@@ -56,9 +56,10 @@ class FederatedDataset:
         datasets.partitioner.IidPartitioner.html>`_). One or multiple `Partitioner`
         objects can be specified in that manner, but at most, one per split.
     shuffle : bool
-        Whether to randomize the order of samples. Applied prior to preprocessing
-        operations, speratelly to each of the present splits in the dataset. It uses
-        the `seed` argument. Defaults to True.
+        Whether to randomize the order of rows (samples). Applied prior to
+        preprocessing operations, separately to each split in the dataset. This is
+        distinct from a vertical partitioner's `shuffle` setting, which randomizes
+        column order. Uses the `seed` argument. Defaults to True.
     seed : Optional[int]
         Seed used for dataset shuffling. It has no effect if `shuffle` is False. The
         seed cannot be set in the later stages. If `None`, then fresh, unpredictable

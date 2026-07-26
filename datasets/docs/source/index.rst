@@ -102,7 +102,18 @@ Thanks to using Hugging Face's ``datasets`` used under the hood, Flower Datasets
 - Jax
 - Arrow
 
-Here are a few of the ``Partitioners`` that are available: (for a full list see `link <ref-api/flwr_datasets.partitioner.html#module-flwr_datasets.partitioner>`_ )
+Most partitioners divide dataset rows (samples) and retain the columns in each
+selected row. These are **horizontal partitioners**. **Vertical partitioners**
+instead divide columns (features); they do not divide the row set, so every
+selected column retains all rows from the bound split.
+
+``FederatedDataset(shuffle=True)`` shuffles rows within each split before
+preprocessing and partitioner binding. The ``shuffle=True`` setting on a vertical
+partitioner separately shuffles column order before assigning columns and does not
+shuffle rows.
+
+Here are a few of the ``Partitioners`` that are available (for a full list see
+`the Partitioner API reference <ref-api/flwr_datasets.partitioner.html#module-flwr_datasets.partitioner>`_):
 
 * Partitioner (the abstract base class) ``Partitioner``
 * IID partitioning ``IidPartitioner(num_partitions)``
@@ -115,6 +126,8 @@ Here are a few of the ``Partitioners`` that are available: (for a full list see 
 * Linear partitioner ``LinearPartitioner(num_partitions)``
 * Square partitioner ``SquarePartitioner(num_partitions)``
 * Exponential partitioner ``ExponentialPartitioner(num_partitions)``
+* Vertical even partitioner ``VerticalEvenPartitioner(num_partitions)``
+* Vertical size partitioner ``VerticalSizePartitioner(partition_sizes)``
 * more to come in the future releases (contributions are welcome).
 
 
@@ -165,11 +178,12 @@ used with Flower Datasets ``flwr-datasets``.
 
     All datasets from `HuggingFace Hub <https://huggingface.co/datasets>`_ can be used with our library. This page presents just a set of datasets we collected that you might find useful.
 
-For more information about any dataset, visit its page by clicking the dataset name. 
+For more information about any dataset, visit its page by clicking the dataset name.
 
 .. include:: recommended-fl-datasets-tables.rst
 
 .. _demo:
+
 Demo
 ----
 
