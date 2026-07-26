@@ -124,14 +124,14 @@ class GroupedNaturalIdPartitioner(Partitioner):
         return self._natural_id_to_partition_id
 
     def _determine_natural_id_mappings_if_needed(self) -> None:
-        """Create both directions of the grouped natural ID mapping once."""
+        """Create both directions of the grouped natural ID mapping when absent."""
         if self._partition_id_to_natural_ids:
             return
         self._create_partition_id_to_natural_ids()
         self._create_natural_id_to_partition_id()
 
     def _determine_partition_id_to_indices_if_needed(self) -> None:
-        """Create the partition-to-row-index mapping once."""
+        """Create the partition-to-row-index mapping when absent."""
         self._determine_natural_id_mappings_if_needed()
         if self._partition_id_to_indices:
             return
