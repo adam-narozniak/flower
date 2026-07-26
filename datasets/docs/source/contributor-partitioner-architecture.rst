@@ -560,7 +560,7 @@ Axes and selector variants
 
 A plan should contain an explicit selector variant, for example:
 
-   ``RowSelectionPlan``
+``RowSelectionPlan``
     Each partition ID maps to an ordered row selector in the prepared input.
     A selector may be explicit positions or an equivalent compact form. The
     plan declares its coverage, overlap, duplicate, and ordering policy.
@@ -998,7 +998,10 @@ The redesign is ready for configuration work when:
 
 The configuration layer is ready for file I/O when:
 
-* all built-in recipes round-trip through pure data;
+* every built-in recipe using only portable or registered values round-trips
+  through pure data;
+* a generic ``IdToSizeFncPartitioner`` with an unregistered callable is
+  explicitly runtime-only and fails export precisely;
 * unknown versions, types, and fields fail clearly;
 * defaults are materialized and canonical hashes are stable;
 * pure decoding and validation cannot import file-selected code, and plugin
