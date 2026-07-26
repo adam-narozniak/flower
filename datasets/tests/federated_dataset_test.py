@@ -416,6 +416,31 @@ class PartitionersSpecificationForFederatedDatasets(unittest.TestCase):
         self.assertEqual(first_load["id"], second_load["id"])
         self.assertEqual(first_load["id"], restored_load["id"])
 
+    @patch("datasets.load_dataset")
+    def test_binds_natural_id_partitioner(self, mock_load_dataset: Mock) -> None:
+        """Bind a NaturalIdPartitioner to one FDS split."""
+        dataset = Dataset.from_dict(
+            {
+                "natural_id": ["b", "a", "b"],
+                "feature": [0, 1, 2],
+            }
+        )
+        mock_load_dataset.return_value = DatasetDict({"train": dataset})
+        partitioner = NaturalIdPartitioner(partition_by="natural_id")
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"train": partitioner},
+            shuffle=False,
+        )
+
+        partitions = [fds.load_partition(i) for i in range(2)]
+
+        self.assertIs(partitioner.dataset, fds.load_split("train"))
+        self.assertEqual(
+            [set(partition["natural_id"]) for partition in partitions],
+            [{"a"}, {"b"}],
+        )
+
     def test_dict_of_partitioners_passes_partitioners(self) -> None:
         """Test if partitioners are passed directly (no recreation)."""
         num_train_partitions = 100

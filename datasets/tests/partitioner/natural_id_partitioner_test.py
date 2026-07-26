@@ -12,139 +12,79 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-"""NaturalIdPartitioner partitioner tests."""
+"""Tests for NaturalIdPartitioner."""
 
-
-import itertools
-import math
-import unittest
-
-from parameterized import parameterized
+import pytest
 
 from datasets import Dataset
-from flwr_datasets.partitioner.natural_id_partitioner import NaturalIdPartitioner
+from flwr_datasets.partitioner import NaturalIdPartitioner
 
 
-def _dummy_setup(
-    num_rows: int, n_unique_natural_ids: int
-) -> tuple[Dataset, NaturalIdPartitioner]:
-    """Create a dummy dataset and partitioner based on given arguments.
+def _create_dataset(natural_ids: list[str]) -> Dataset:
+    """Create an in-memory dataset with identifiable rows."""
+    num_rows = len(natural_ids)
+    return Dataset.from_dict(
+        {
+            "feature": list(range(num_rows)),
+            "label": [index % 2 for index in range(num_rows)],
+            "natural_id": natural_ids,
+        }
+    )
 
-    The partitioner has automatically the dataset assigned to it.
-    """
-    dataset = _create_dataset(num_rows, n_unique_natural_ids)
+
+def _create_partitioner(natural_ids: list[str]) -> NaturalIdPartitioner:
+    """Bind a NaturalIdPartitioner to an in-memory dataset."""
     partitioner = NaturalIdPartitioner(partition_by="natural_id")
-    partitioner.dataset = dataset
-    return dataset, partitioner
+    partitioner.dataset = _create_dataset(natural_ids)
+    return partitioner
 
 
-def _create_dataset(num_rows: int, n_unique_natural_ids: int) -> Dataset:
-    """Create dataset based on the number of rows and unique natural ids."""
-    data = {
-        "features": list(range(num_rows)),
-        "natural_id": [f"{i % n_unique_natural_ids}" for i in range(num_rows)],
-        "labels": [i % 2 for i in range(num_rows)],
-    }
-    dataset = Dataset.from_dict(data)
-    return dataset
+def test_partitions_match_sorted_natural_ids_and_preserve_rows() -> None:
+    """Map sorted natural IDs to partitions and preserve columns and rows."""
+    partitioner = _create_partitioner(["b", "a", "c", "b", "a", "c", "b"])
 
+    first_partition = partitioner.load_partition(0)
+    assert partitioner.num_partitions == 3
+    assert partitioner.partition_id_to_natural_id == {0: "a", 1: "b", 2: "c"}
 
-class TestNaturalIdPartitioner(unittest.TestCase):
-    """Test IidPartitioner."""
-
-    @parameterized.expand(  # type: ignore
-        # num_rows, num_unique_natural_ids
-        list(itertools.product([10, 30, 100, 1000], [2, 3, 4, 5]))
-    )
-    def test_load_partition_num_partitions(
-        self, num_rows: int, num_unique_natural_id: int
-    ) -> None:
-        """Test if the number of partitions match the number of unique natural ids.
-
-        Only the correct data is tested in this method.
-        """
-        _, partitioner = _dummy_setup(num_rows, num_unique_natural_id)
-        # Simulate usage to start lazy partition_id_to_natural_id creation
-        _ = partitioner.load_partition(0)
-        self.assertEqual(
-            len(partitioner.partition_id_to_natural_id), num_unique_natural_id
+    for partition_id, natural_id in partitioner.partition_id_to_natural_id.items():
+        partition = (
+            first_partition
+            if partition_id == 0
+            else partitioner.load_partition(partition_id)
         )
+        expected_rows = [
+            row for row in partitioner.dataset if row["natural_id"] == natural_id
+        ]
 
-    @parameterized.expand(  # type: ignore
-        # num_rows, num_unique_natural_ids
-        list(itertools.product([10, 30, 100, 1000], [2, 3, 4, 5]))
-    )
-    def test_load_partition_max_partition_size(
-        self, num_rows: int, num_unique_natural_ids: int
-    ) -> None:
-        """Test if the number of partitions match the number of unique natural ids.
-
-        Only the correct data is tested in this method.
-        """
-        print(num_rows)
-        print(num_unique_natural_ids)
-        _, partitioner = _dummy_setup(num_rows, num_unique_natural_ids)
-        max_size = max(
-            len(partitioner.load_partition(i)) for i in range(num_unique_natural_ids)
-        )
-        self.assertEqual(max_size, math.ceil(num_rows / num_unique_natural_ids))
-
-    def test_partitioner_with_non_existing_column_partition_by(self) -> None:
-        """Test error when the partition_by columns does not exist."""
-        dataset = _create_dataset(10, 2)
-        partitioner = NaturalIdPartitioner(partition_by="not-existing")
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError):
-            partitioner.load_partition(0)
-
-    @parameterized.expand(  # type: ignore
-        # num_rows, num_unique_natural_ids
-        list(itertools.product([10, 30, 100, 1000], [2, 3, 4, 5]))
-    )
-    def test_correct_number_of_partitions(
-        self, num_rows: int, num_unique_natural_ids: int
-    ) -> None:
-        """Test if the # of available partitions is equal to # of unique clients."""
-        _, partitioner = _dummy_setup(num_rows, num_unique_natural_ids)
-        _ = partitioner.load_partition(partition_id=0)
-        self.assertEqual(
-            len(partitioner.partition_id_to_natural_id), num_unique_natural_ids
-        )
-
-    def test_cannot_set_partition_id_to_natural_id(self) -> None:
-        """Test the lack of ability to set partition_id_to_natural_id."""
-        _, partitioner = _dummy_setup(num_rows=10, n_unique_natural_ids=2)
-        with self.assertRaises(AttributeError):
-            partitioner.partition_id_to_natural_id = {0: "0"}
-
-    def test_consistent_partition_ids(self) -> None:
-        """Test that the partition IDs assigned to the natural IDs are consistent."""
-        train_data = {
-            "features": [1, 2, 3],
-            "labels": [0, 0, 1],
-            "clients": ["a", "b", "a"],
-        }
-        test_data = {
-            "features": [4, 5, 6],
-            "labels": [1, 0, 0],
-            "clients": ["b", "a", "a"],
-        }
-        train_dataset = Dataset.from_dict(train_data)
-        test_dataset = Dataset.from_dict(test_data)
-
-        # Create partitioners
-        train_partitioner = NaturalIdPartitioner(partition_by="clients")
-        test_partitioner = NaturalIdPartitioner(partition_by="clients")
-        train_partitioner.dataset = train_dataset
-        test_partitioner.dataset = test_dataset
-        train_partitioner.load_partition(0)
-        test_partitioner.load_partition(0)
-
-        self.assertEqual(
-            train_partitioner.partition_id_to_natural_id,
-            test_partitioner.partition_id_to_natural_id,
-        )
+        assert set(partition["natural_id"]) == {natural_id}
+        assert partition.column_names == ["feature", "label", "natural_id"]
+        assert list(partition) == expected_rows
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_mapping_is_independent_of_row_order() -> None:
+    """Assign the same partition IDs when natural IDs appear in another order."""
+    first = _create_partitioner(["b", "a", "a"])
+    second = _create_partitioner(["a", "b", "a"])
+
+    assert first.num_partitions == second.num_partitions == 2
+    assert first.partition_id_to_natural_id == second.partition_id_to_natural_id
+
+
+def test_partition_column_must_exist() -> None:
+    """Reject a partition column that is absent from the bound dataset."""
+    partitioner = NaturalIdPartitioner(partition_by="missing")
+    partitioner.dataset = _create_dataset(["a", "b"])
+
+    with pytest.raises(ValueError):
+        _ = partitioner.num_partitions
+
+
+def test_partition_mapping_cannot_be_replaced() -> None:
+    """Reject replacing the partition-to-natural-ID mapping."""
+    partitioner = _create_partitioner(["a", "b"])
+
+    with pytest.raises(
+        AttributeError, match="Setting the partition_id_to_natural_id.*not allowed"
+    ):
+        partitioner.partition_id_to_natural_id = {0: "a"}
