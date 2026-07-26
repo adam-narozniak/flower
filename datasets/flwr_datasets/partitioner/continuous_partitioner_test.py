@@ -187,17 +187,23 @@ class TestContinuousPartitionerFailure(unittest.TestCase):
         with self.assertRaises(ValueError):
             _ = partitioner.load_partition(0)
 
-    def test_nan_value_in_column_raises(self) -> None:
-        """Raise ValueError when partition_by column contains NaN or None."""
-        data = {
-            "score": [1.0, 2.0, None, 4.0, 5.0],
-            "features": [0, 1, 2, 3, 4],
-        }
-        dataset = Dataset.from_dict(data)
-        partitioner = ContinuousPartitioner(2, partition_by="score", strictness=0.5)
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError):
-            _ = partitioner.load_partition(0)
+    def test_non_finite_value_in_column_raises(self) -> None:
+        """Raise ValueError for non-finite values at every strictness."""
+        for invalid_value in (None, float("nan"), float("inf"), float("-inf")):
+            for strictness in (0.0, 0.5):
+                with self.subTest(invalid_value=invalid_value, strictness=strictness):
+                    dataset = Dataset.from_dict(
+                        {"score": [1.0, invalid_value, 3.0, 4.0]}
+                    )
+                    partitioner = ContinuousPartitioner(
+                        2,
+                        partition_by="score",
+                        strictness=strictness,
+                    )
+                    partitioner.dataset = dataset
+
+                    with self.assertRaisesRegex(ValueError, "non-finite"):
+                        _ = partitioner.load_partition(0)
 
     def test_zero_stddev_raises(self) -> None:
         """Raise ValueError when all partition_by values are constant."""
@@ -213,7 +219,7 @@ class TestContinuousPartitionerFailure(unittest.TestCase):
 
     def test_large_constant_values_raise_with_positive_strictness(self) -> None:
         """Reject large constant values that overflow float32 variance."""
-        dataset = Dataset.from_dict({"score": [1e20] * 20})
+        dataset = Dataset.from_dict({"score": [1e20] * 100})
         partitioner = ContinuousPartitioner(
             num_partitions=4,
             partition_by="score",
