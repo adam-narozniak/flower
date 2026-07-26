@@ -73,6 +73,12 @@ Information-oriented API reference and other reference material.
    contributor-how-to-develop-flwr-datasets
    contributor-how-to-contribute-dataset
 
+.. toctree::
+   :maxdepth: 1
+   :caption: Draft design proposals
+
+   contributor-partitioner-architecture
+
 
 Main features
 -------------
