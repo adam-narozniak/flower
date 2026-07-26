@@ -7,31 +7,31 @@ echo "=== test.sh ==="
 echo "- Start Python checks"
 
 echo "- isort: start"
-python -m isort --check-only flwr_datasets/
+python -m isort --check-only flwr_datasets/ tests/
 echo "- isort: done"
 
 echo "- black: start"
-python -m black --check flwr_datasets/
+python -m black --check flwr_datasets/ tests/
 echo "- black: done"
 
 echo "- init_py_check: start"
-python -m devtool.init_py_check flwr_datasets/
+python -m devtool.init_py_check flwr_datasets/ tests/
 echo "- init_py_check: done"
 
 echo "- copyright: start"
-python -m devtool.check_copyright flwr_datasets/
+python -m devtool.check_copyright flwr_datasets/ tests/
 echo "- copyright: done"
 
 echo "- ruff: start"
-python -m ruff check flwr_datasets/
+python -m ruff check flwr_datasets/ tests/
 echo "- ruff: done"
 
 echo "- mypy: start"
-python -m mypy flwr_datasets/
+python -m mypy flwr_datasets/ tests/
 echo "- mypy: done"
 
 echo "- pylint: start"
-python -m pylint flwr_datasets/
+python -m pylint flwr_datasets/ tests/
 echo "- pylint: done"
 
 echo "- taplo: start"
@@ -39,7 +39,7 @@ taplo fmt --check
 echo "- taplo: done"
 
 echo "- pytest: start"
-python -m pytest flwr_datasets/
+python -m pytest
 echo "- pytest: done"
 
 echo "- All Python checks passed"

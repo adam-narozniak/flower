@@ -22,10 +22,10 @@ taplo fmt
 
 # Python
 echo "Formatting started: Python"
-python -m devtool.check_copyright flwr_datasets/
-python -m isort flwr_datasets/
-python -m black -q flwr_datasets/
-python -m ruff check --fix flwr_datasets/
+python -m devtool.check_copyright flwr_datasets/ tests/
+python -m isort flwr_datasets/ tests/
+python -m black -q flwr_datasets/ tests/
+python -m ruff check --fix flwr_datasets/ tests/
 echo "Formatting done: Python"
 
 # Notebooks
