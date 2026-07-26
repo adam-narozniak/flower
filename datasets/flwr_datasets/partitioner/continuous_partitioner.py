@@ -167,7 +167,7 @@ class ContinuousPartitioner(
             )
 
         # Extract property values
-        property_values = np.array(self.dataset[self._partition_by], dtype=np.float32)
+        property_values = np.array(self.dataset[self._partition_by], dtype=np.float64)
 
         # Check for missing values (None or NaN)
         if np.any(property_values is None) or np.isnan(property_values).any():
@@ -177,27 +177,27 @@ class ContinuousPartitioner(
                 "Please clean or filter your dataset before partitioning."
             )
 
-        # Standardize
-        std = np.std(property_values)
-        if std < 1e-6:
-            if self._strictness > 0:
+        if self._strictness == 0:
+            blended_values = self._rng.normal(loc=0, scale=1, size=len(property_values))
+        else:
+            # Standardize
+            std = np.std(property_values)
+            if not np.isfinite(std) or std < 1e-6:
                 raise ValueError(
                     f"Cannot standardize column '{self._partition_by}' "
-                    f"because it has near-zero std (std={std}). "
+                    f"because it has non-finite or near-zero std (std={std}). "
                     "All values are nearly identical, which prevents meaningful "
                     "non-IID partitioning. To resolve this, choose a different "
                     "partition property or set strictness to 0 to enable IID "
                     "partitioning."
                 )
-            standardized_values = np.zeros_like(property_values)
-        else:
             standardized_values = (property_values - np.mean(property_values)) / std
 
-        # Blend noise
-        noise = self._rng.normal(loc=0, scale=1, size=len(standardized_values))
-        blended_values = (
-            self._strictness * standardized_values + (1 - self._strictness) * noise
-        )
+            # Blend noise
+            noise = self._rng.normal(loc=0, scale=1, size=len(standardized_values))
+            blended_values = (
+                self._strictness * standardized_values + (1 - self._strictness) * noise
+            )
 
         # Sort and partition
         sorted_indices = np.argsort(blended_values)
