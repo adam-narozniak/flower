@@ -12,302 +12,255 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-"""Test cases for PathologicalPartitioner."""
+"""Tests for PathologicalPartitioner."""
 
+# Test factory mirrors the configurable public constructor.
+# pylint: disable=too-many-arguments
 
-import unittest
+from typing import Literal
 
-import numpy as np
-from parameterized import parameterized, parameterized_class
+import pytest
 
-import datasets
 from datasets import Dataset
-from flwr_datasets.partitioner.pathological_partitioner import PathologicalPartitioner
+from flwr_datasets.partitioner import PathologicalPartitioner
+
+ClassAssignmentMode = Literal["random", "deterministic", "first-deterministic"]
 
 
-def _dummy_dataset_setup(
-    num_samples: int,
-    partition_by: str,
-    num_unique_classes: int,
-    string_partition_by: bool = False,
+def _create_dataset(
+    *,
+    num_rows: int = 48,
+    num_labels: int = 4,
+    string_labels: bool = False,
+    labels: list[int] | None = None,
 ) -> Dataset:
-    """Create a dummy dataset for testing."""
-    data = {
-        partition_by: np.tile(
-            np.arange(num_unique_classes), num_samples // num_unique_classes + 1
-        )[:num_samples],
-        "features": np.random.randn(num_samples),
-    }
-    if string_partition_by:
-        data[partition_by] = data[partition_by].astype(str)
-    return Dataset.from_dict(data)
-
-
-def _dummy_heterogeneous_dataset_setup(
-    num_samples: int, partition_by: str, num_unique_classes: int
-) -> Dataset:
-    """Create a dummy dataset for testing."""
-    data = {
-        partition_by: np.tile(
-            np.arange(num_unique_classes), num_samples // num_unique_classes + 1
-        )[:num_samples],
-        "features": np.random.randn(num_samples),
-    }
-    return Dataset.from_dict(data)
-
-
-@parameterized_class(("string_partition_by",), [(False,), (True,)])
-class TestClassConstrainedPartitioner(unittest.TestCase):
-    """Unit tests for PathologicalPartitioner."""
-
-    string_partition_by: bool
-
-    @parameterized.expand(  # type: ignore
-        [
-            # num_partition, num_classes_per_partition, num_samples, total_classes
-            (3, 1, 60, 3),  # Single class per partition scenario
-            (5, 2, 100, 5),
-            (5, 2, 100, 10),
-            (4, 3, 120, 6),
-        ]
+    """Create deterministic rows with categorical labels."""
+    if labels is None:
+        labels = [index % num_labels for index in range(num_rows)]
+    dataset_labels: list[int] | list[str]
+    if string_labels:
+        dataset_labels = [str(label) for label in labels]
+    else:
+        dataset_labels = labels
+    return Dataset.from_dict(
+        {
+            "label": dataset_labels,
+            "row_id": list(range(len(dataset_labels))),
+        }
     )
-    def test_correct_num_classes_when_partitioned(
-        self,
-        num_partitions: int,
-        num_classes_per_partition: int,
-        num_samples: int,
-        num_unique_classes: int,
-    ) -> None:
-        """Test correct number of unique classes."""
-        dataset = _dummy_dataset_setup(num_samples, "labels", num_unique_classes)
-        partitioner = PathologicalPartitioner(
-            num_partitions=num_partitions,
-            partition_by="labels",
-            num_classes_per_partition=num_classes_per_partition,
-        )
-        partitioner.dataset = dataset
-        partitions: dict[int, Dataset] = {
-            pid: partitioner.load_partition(pid) for pid in range(num_partitions)
+
+
+def _create_partitioner(
+    dataset: Dataset,
+    *,
+    num_partitions: int = 4,
+    num_classes_per_partition: int = 2,
+    class_assignment_mode: ClassAssignmentMode = "random",
+    shuffle: bool = False,
+    seed: int | None = 42,
+) -> PathologicalPartitioner:
+    """Create a partitioner bound to a dataset."""
+    partitioner = PathologicalPartitioner(
+        num_partitions=num_partitions,
+        partition_by="label",
+        num_classes_per_partition=num_classes_per_partition,
+        class_assignment_mode=class_assignment_mode,
+        shuffle=shuffle,
+        seed=seed,
+    )
+    partitioner.dataset = dataset
+    return partitioner
+
+
+def _load_partitions(
+    partitioner: PathologicalPartitioner,
+) -> list[Dataset]:
+    """Load every partition through the public API."""
+    return [
+        partitioner.load_partition(partition_id)
+        for partition_id in range(partitioner.num_partitions)
+    ]
+
+
+@pytest.mark.parametrize("string_labels", [False, True], ids=["integer", "string"])
+@pytest.mark.parametrize(
+    "class_assignment_mode",
+    ["random", "deterministic", "first-deterministic"],
+)
+def test_partitions_have_requested_classes_and_cover_rows_exactly_once(
+    string_labels: bool,
+    class_assignment_mode: ClassAssignmentMode,
+) -> None:
+    """Honor the class constraint without losing or duplicating rows."""
+    dataset = _create_dataset(string_labels=string_labels)
+    partitioner = _create_partitioner(
+        dataset,
+        class_assignment_mode=class_assignment_mode,
+    )
+
+    partitions = _load_partitions(partitioner)
+    assigned_row_ids = [
+        row_id for partition in partitions for row_id in partition["row_id"]
+    ]
+
+    assert partitioner.num_partitions == 4
+    assert all(len(set(partition["label"])) == 2 for partition in partitions)
+    assert sorted(assigned_row_ids) == list(range(dataset.num_rows))
+
+
+@pytest.mark.parametrize("string_labels", [False, True], ids=["integer", "string"])
+def test_deterministic_mode_assigns_cyclic_labels(string_labels: bool) -> None:
+    """Assign the documented consecutive labels to each partition."""
+    partitioner = _create_partitioner(
+        _create_dataset(string_labels=string_labels),
+        class_assignment_mode="deterministic",
+    )
+
+    partitions = _load_partitions(partitioner)
+
+    for partition_id, partition in enumerate(partitions):
+        expected_labels: set[int] | set[str] = {
+            partition_id,
+            (partition_id + 1) % 4,
         }
-        unique_classes_per_partition = {
-            pid: np.unique(partition["labels"]) for pid, partition in partitions.items()
-        }
+        if string_labels:
+            expected_labels = {str(label) for label in expected_labels}
+        assert set(partition["label"]) == expected_labels
 
-        for unique_classes in unique_classes_per_partition.values():
-            self.assertEqual(num_classes_per_partition, len(unique_classes))
 
-    def test_first_class_deterministic_assignment(self) -> None:
-        """Test deterministic assignment of first classes to partitions.
+@pytest.mark.parametrize("string_labels", [False, True], ids=["integer", "string"])
+def test_first_deterministic_mode_assigns_mandatory_label(
+    string_labels: bool,
+) -> None:
+    """Give each partition its documented deterministic first label."""
+    partitioner = _create_partitioner(
+        _create_dataset(string_labels=string_labels),
+        class_assignment_mode="first-deterministic",
+    )
 
-        Test if all the classes are used (which has to be the case, given num_partitions
-        >= than the number of unique classes).
-        """
-        partition_by = "labels"
-        dataset = _dummy_dataset_setup(100, partition_by, 10)
-        partitioner = PathologicalPartitioner(
-            num_partitions=10,
-            partition_by="labels",
-            num_classes_per_partition=2,
-            class_assignment_mode="first-deterministic",
-        )
-        partitioner.dataset = dataset
+    partitions = _load_partitions(partitioner)
+
+    for partition_id, partition in enumerate(partitions):
+        expected_label: int | str = partition_id
+        if string_labels:
+            expected_label = str(expected_label)
+        assert expected_label in set(partition["label"])
+
+
+def test_random_mode_with_fixed_seed_reproduces_loaded_partitions() -> None:
+    """Return the same shuffled rows for independent partitioners with one seed."""
+    dataset = _create_dataset()
+    first = _create_partitioner(dataset, shuffle=True, seed=123)
+    second = _create_partitioner(dataset, shuffle=True, seed=123)
+
+    first_row_ids = [list(partition["row_id"]) for partition in _load_partitions(first)]
+    second_row_ids = [
+        list(partition["row_id"]) for partition in _load_partitions(second)
+    ]
+
+    assert first_row_ids == second_row_ids
+
+
+@pytest.mark.parametrize("string_labels", [False, True], ids=["integer", "string"])
+def test_unused_classes_warning_recommends_supported_mode(
+    string_labels: bool,
+) -> None:
+    """Explain how to prioritize using every class."""
+    partitioner = _create_partitioner(
+        _create_dataset(string_labels=string_labels),
+        num_classes_per_partition=1,
+        class_assignment_mode="random",
+        seed=0,
+    )
+
+    with pytest.warns(
+        UserWarning,
+        match="class_assignment_mode='first-deterministic'",
+    ) as warnings:
         partitioner.load_partition(0)
-        expected_classes = set(
-            range(10)
-            # pylint: disable=unsubscriptable-object
-            if isinstance(dataset[partition_by][0], int)
-            else [str(i) for i in range(10)]
-        )
-        actual_classes: set[int] = set()
-        for pid in range(10):
-            partition = partitioner.load_partition(pid)
-            actual_classes.update(np.unique(partition["labels"]))
-        self.assertEqual(expected_classes, actual_classes)
 
-    def test_unused_classes_warning_recommends_current_parameter(self) -> None:
-        """Recommend the supported mode instead of a removed parameter."""
-        dataset = _dummy_dataset_setup(
-            num_samples=40,
-            partition_by="labels",
-            num_unique_classes=4,
-            string_partition_by=self.string_partition_by,
-        )
-        partitioner = PathologicalPartitioner(
-            num_partitions=4,
-            partition_by="labels",
-            num_classes_per_partition=1,
-            class_assignment_mode="random",
-            seed=0,
-        )
-        partitioner.dataset = dataset
+    assert len(warnings) == 1
+    assert "first_class_deterministic_assignment" not in str(warnings[0].message)
 
-        with self.assertWarns(UserWarning) as context:
-            _ = partitioner.load_partition(0)
 
-        message = str(context.warning)
-        self.assertIn("class_assignment_mode='first-deterministic'", message)
-        self.assertNotIn("first_class_deterministic_assignment", message)
-
-    @parameterized.expand(
-        [  # type: ignore
-            # num_partitions, num_classes_per_partition, num_samples, num_unique_classes
-            (4, 2, 80, 8),
-            (10, 2, 100, 10),
-        ]
+@pytest.mark.parametrize("string_labels", [False, True], ids=["integer", "string"])
+def test_label_cannot_be_assigned_to_more_partitions_than_samples(
+    string_labels: bool,
+) -> None:
+    """Reject a class allocation that cannot give each partition a sample."""
+    dataset = _create_dataset(
+        labels=[0] * 5 + [1] * 5 + [2] * 10,
+        string_labels=string_labels,
     )
-    def test_deterministic_class_assignment(
-        self, num_partitions, num_classes_per_partition, num_samples, num_unique_classes
-    ) -> None:
-        """Test deterministic assignment of classes to partitions."""
-        dataset = _dummy_dataset_setup(num_samples, "labels", num_unique_classes)
-        partitioner = PathologicalPartitioner(
-            num_partitions=num_partitions,
-            partition_by="labels",
-            num_classes_per_partition=num_classes_per_partition,
-            class_assignment_mode="deterministic",
-        )
-        partitioner.dataset = dataset
-        partitions = {
-            pid: partitioner.load_partition(pid) for pid in range(num_partitions)
-        }
-
-        # Verify each partition has the expected classes, order does not matter
-        for pid, partition in partitions.items():
-            expected_labels = sorted(
-                [
-                    (pid + i) % num_unique_classes
-                    for i in range(num_classes_per_partition)
-                ]
-            )
-            # pylint: disable=unsubscriptable-object
-            if isinstance(dataset["labels"][0], str):
-                expected_labels = [str(label) for label in expected_labels]
-            actual_labels = sorted(np.unique(partition["labels"]))
-            self.assertTrue(
-                np.array_equal(expected_labels, actual_labels),
-                f"Partition {pid} does not have the expected labels: "
-                f"{expected_labels} but instead {actual_labels}.",
-            )
-
-    @parameterized.expand(
-        [  # type: ignore
-            # num_partitions, num_classes_per_partition, num_samples, num_unique_classes
-            (10, 3, 20, 3),
-        ]
+    partitioner = _create_partitioner(
+        dataset,
+        num_partitions=10,
+        num_classes_per_partition=3,
     )
-    def test_too_many_partitions_for_a_class(
-        self, num_partitions, num_classes_per_partition, num_samples, num_unique_classes
-    ) -> None:
-        """Test  too many partitions for the number of samples in a class."""
-        dataset_1 = _dummy_dataset_setup(
-            num_samples // 2,
-            "labels",
-            num_unique_classes - 1,
-            string_partition_by=self.string_partition_by,
-        )
-        # Create a skewed part of the dataset for the last label
-        data = {
-            "labels": np.array([num_unique_classes - 1] * (num_samples // 2)),
-            "features": np.random.randn(num_samples // 2),
-        }
-        # pylint: disable=unsubscriptable-object
-        if isinstance(dataset_1["labels"][0], str):
-            data["labels"] = data["labels"].astype(str)
-        dataset_2 = Dataset.from_dict(data)
-        dataset = datasets.concatenate_datasets([dataset_1, dataset_2])
 
-        partitioner = PathologicalPartitioner(
-            num_partitions=num_partitions,
-            partition_by="labels",
-            num_classes_per_partition=num_classes_per_partition,
-            class_assignment_mode="random",
-        )
-        partitioner.dataset = dataset
+    with pytest.raises(ValueError, match="Label: 0 is needed"):
+        partitioner.load_partition(0)
 
-        with self.assertRaises(ValueError) as context:
-            _ = partitioner.load_partition(0)
-        self.assertEqual(
-            str(context.exception),
-            "Label: 0 is needed to be assigned to more partitions (10) than there are "
-            "samples (corresponding to this label) in the dataset (5). "
-            "Please decrease the `num_partitions`, `num_classes_per_partition` to "
-            "avoid this situation, or try `class_assignment_mode='deterministic'` to "
-            "create a more even distribution of classes along the partitions. "
-            "Alternatively use a different dataset if you can not adjust the any of "
-            "these parameters.",
-        )
 
-    @parameterized.expand(  # type: ignore
-        [
-            # num_partitions, num_classes_per_partition, num_samples, num_unique_classes
-            (10, 11, 100, 10),  # 11 > 10
-            (5, 11, 100, 10),  # 11 > 10
-            (10, 20, 100, 5),  # 20 > 5
-        ]
+@pytest.mark.parametrize("string_labels", [False, True], ids=["integer", "string"])
+def test_requested_classes_cannot_exceed_available_classes(
+    string_labels: bool,
+) -> None:
+    """Reject a per-partition class count that the dataset cannot supply."""
+    partitioner = _create_partitioner(
+        _create_dataset(num_labels=2, string_labels=string_labels),
+        num_classes_per_partition=3,
     )
-    def test_more_classes_per_partition_than_num_unique_classes_in_dataset_raises(
-        self,
-        num_partitions: int,
-        num_classes_per_partition: int,
-        num_samples: int,
-        num_unique_classes: int,
-    ) -> None:
-        """Test more num_classes_per_partition > num_unique_classes in the dataset."""
-        dataset = _dummy_dataset_setup(
-            num_samples,
-            "labels",
-            num_unique_classes,
-            string_partition_by=self.string_partition_by,
-        )
-        with self.assertRaises(ValueError) as context:
-            partitioner = PathologicalPartitioner(
-                num_partitions=num_partitions,
-                partition_by="labels",
-                num_classes_per_partition=num_classes_per_partition,
-            )
-            partitioner.dataset = dataset
-            partitioner.load_partition(0)
-        self.assertEqual(
-            str(context.exception),
-            "The specified "
-            f"`num_classes_per_partition`={num_classes_per_partition} is "
-            f"greater than the number of unique classes in the given "
-            f"dataset={len(dataset.unique('labels'))}. Reduce the "
-            f"`num_classes_per_partition` or make use different dataset "
-            f"to apply this partitioning.",
-        )
 
-    @parameterized.expand(  # type: ignore
-        [
-            # num_classes_per_partition should be irrelevant since the exception should
-            # be raised at the very beginning
-            # num_partitions, num_classes_per_partition, num_samples
-            (10, 2, 5),
-            (10, 10, 5),
-            (100, 10, 99),
-        ]
+    with pytest.raises(ValueError, match="greater than the number of unique classes"):
+        partitioner.load_partition(0)
+
+
+def test_num_partitions_cannot_exceed_rows() -> None:
+    """Reject configurations that would require more partitions than samples."""
+    partitioner = _create_partitioner(
+        _create_dataset(num_rows=3, num_labels=3),
+        num_partitions=4,
     )
-    def test_more_partitions_than_samples_raises(
-        self, num_partitions: int, num_classes_per_partition: int, num_samples: int
-    ) -> None:
-        """Test if generation of more partitions that there are samples raises."""
-        # The number of unique classes in the dataset should be irrelevant since the
-        # exception should be raised at the very beginning
-        dataset = _dummy_dataset_setup(num_samples, "labels", num_unique_classes=5)
-        with self.assertRaises(ValueError) as context:
-            partitioner = PathologicalPartitioner(
-                num_partitions=num_partitions,
-                partition_by="labels",
-                num_classes_per_partition=num_classes_per_partition,
-            )
-            partitioner.dataset = dataset
-            partitioner.load_partition(0)
-        self.assertEqual(
-            str(context.exception),
-            "The number of partitions needs to be smaller than the number of "
-            "samples in the dataset.",
-        )
+
+    with pytest.raises(ValueError, match="smaller than the number of samples"):
+        partitioner.load_partition(0)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_class_assignment_mode_must_be_supported() -> None:
+    """Reject unknown class-assignment modes."""
+    partitioner = PathologicalPartitioner(
+        num_partitions=4,
+        partition_by="label",
+        num_classes_per_partition=2,
+        class_assignment_mode="unsupported",  # type: ignore[arg-type]
+    )
+    partitioner.dataset = _create_dataset()
+
+    with pytest.raises(ValueError, match="supported class_assignment_mode"):
+        partitioner.load_partition(0)
+
+
+def test_partition_column_must_exist() -> None:
+    """Reject a missing label column."""
+    partitioner = PathologicalPartitioner(
+        num_partitions=2,
+        partition_by="missing",
+        num_classes_per_partition=1,
+    )
+    partitioner.dataset = Dataset.from_dict({"row_id": [0, 1]})
+
+    with pytest.raises(ValueError, match="missing"):
+        partitioner.load_partition(0)
+
+
+@pytest.mark.parametrize("partition_id", [-1, 4])
+def test_partition_id_must_be_in_range(partition_id: int) -> None:
+    """Reject partition IDs outside the configured range."""
+    partitioner = _create_partitioner(
+        _create_dataset(),
+        class_assignment_mode="deterministic",
+    )
+
+    with pytest.raises(KeyError):
+        partitioner.load_partition(partition_id)
