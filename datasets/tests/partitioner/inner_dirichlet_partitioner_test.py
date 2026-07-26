@@ -12,152 +12,325 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-"""Test DirichletPartitioner."""
-# pylint: disable=W0212
-import unittest
+"""Tests for InnerDirichletPartitioner."""
+
+import warnings
+from collections import Counter
+
+import numpy as np
+import pytest
 
 from datasets import Dataset
 from flwr_datasets.common.typing import NDArrayFloat, NDArrayInt
-from flwr_datasets.partitioner.inner_dirichlet_partitioner import (
-    InnerDirichletPartitioner,
-)
+from flwr_datasets.partitioner import InnerDirichletPartitioner
+
+Alpha = int | float | list[float] | NDArrayFloat
+PartitionSizes = list[int] | NDArrayInt
 
 
-def _dummy_setup(
-    num_rows: int,
-    partition_by: str,
-    partition_sizes: list[int] | NDArrayInt,
-    alpha: float | list[float] | NDArrayFloat,
-) -> tuple[Dataset, InnerDirichletPartitioner]:
-    """Create a dummy dataset and partitioner for testing."""
-    data = {
-        partition_by: [i % 3 for i in range(num_rows)],
-        "features": list(range(num_rows)),
-    }
-    dataset = Dataset.from_dict(data)
+def _create_dataset(
+    *,
+    num_rows: int = 90,
+    num_labels: int = 3,
+    labels: list[int] | list[str] | None = None,
+) -> Dataset:
+    """Create deterministic, identifiable rows with categorical labels."""
+    if labels is None:
+        labels = [index % num_labels for index in range(num_rows)]
+    return Dataset.from_dict(
+        {
+            "label": labels,
+            "row_id": list(range(len(labels))),
+        }
+    )
+
+
+def _create_partitioner(
+    dataset: Dataset,
+    *,
+    partition_sizes: PartitionSizes,
+    alpha: Alpha = 1.0,
+    shuffle: bool = False,
+    seed: int | None = 42,
+) -> InnerDirichletPartitioner:
+    """Create a partitioner bound to a dataset."""
     partitioner = InnerDirichletPartitioner(
         partition_sizes=partition_sizes,
+        partition_by="label",
         alpha=alpha,
-        partition_by=partition_by,
+        shuffle=shuffle,
+        seed=seed,
     )
     partitioner.dataset = dataset
-    return dataset, partitioner
+    return partitioner
 
 
-class TestInnerDirichletPartitionerSuccess(unittest.TestCase):
-    """Test InnerDirichletPartitioner used with no exceptions."""
+def _partition_row_ids(
+    partitioner: InnerDirichletPartitioner,
+) -> list[list[int]]:
+    """Load every partition and return its row IDs."""
+    return [
+        list(partitioner.load_partition(partition_id)["row_id"])
+        for partition_id in range(partitioner.num_partitions)
+    ]
 
-    def test_class_assignment_is_independent_of_label_encounter_order(self) -> None:
-        """Keep asymmetric alpha mapped to a stable class order."""
 
-        def partition_label_counts(labels: list[int]) -> list[list[int]]:
-            dataset = Dataset.from_dict(
-                {"labels": labels, "features": list(range(len(labels)))}
+@pytest.mark.parametrize(
+    "partition_sizes",
+    [
+        pytest.param([43, 20, 30, 20], id="list"),
+        pytest.param(np.array([43, 20, 30, 20]), id="array"),
+    ],
+)
+def test_partitions_have_requested_sizes_and_cover_rows_exactly_once(
+    partition_sizes: PartitionSizes,
+) -> None:
+    """Honor sizes in partition-ID order without losing or duplicating rows."""
+    dataset = _create_dataset(num_rows=113)
+    partitioner = _create_partitioner(
+        dataset,
+        partition_sizes=partition_sizes,
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        partition_row_ids = _partition_row_ids(partitioner)
+    assigned_row_ids = [row_id for rows in partition_row_ids for row_id in rows]
+
+    assert partitioner.num_partitions == 4
+    assert [len(rows) for rows in partition_row_ids] == [43, 20, 30, 20]
+    assert sorted(assigned_row_ids) == list(range(dataset.num_rows))
+
+
+def test_class_assignment_is_independent_of_label_encounter_order() -> None:
+    """Keep asymmetric alpha mapped to a stable sorted class order."""
+
+    def partition_label_counts(labels: list[int]) -> list[Counter[int]]:
+        dataset = _create_dataset(labels=labels)
+        partitioner = _create_partitioner(
+            dataset,
+            partition_sizes=[30, 30, 30],
+            alpha=[0.1, 1.0, 10.0],
+        )
+        return [
+            Counter(partitioner.load_partition(partition_id)["label"])
+            for partition_id in range(partitioner.num_partitions)
+        ]
+
+    assert partition_label_counts([0, 1, 2] * 30) == partition_label_counts(
+        [2, 0, 1] * 30
+    )
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        pytest.param([10, 20, 30] * 4, id="non-zero-integer"),
+        pytest.param(["cat", "dog", "bird"] * 4, id="string"),
+    ],
+)
+def test_non_zero_based_and_string_labels_are_supported(
+    labels: list[int] | list[str],
+) -> None:
+    """Assign every row when labels are not zero-based class indices."""
+    dataset = _create_dataset(labels=labels)
+    partitioner = _create_partitioner(
+        dataset,
+        partition_sizes=[4, 4, 4],
+    )
+
+    assigned_row_ids = [
+        row_id for rows in _partition_row_ids(partitioner) for row_id in rows
+    ]
+
+    assert sorted(assigned_row_ids) == list(range(dataset.num_rows))
+
+
+@pytest.mark.parametrize(
+    "alpha",
+    [
+        pytest.param(1, id="integer"),
+        pytest.param([1.0, 1.0, 1.0], id="list"),
+        pytest.param(np.array([1.0, 1.0, 1.0]), id="array"),
+    ],
+)
+def test_equivalent_alpha_forms_produce_same_seeded_partitions(
+    alpha: Alpha,
+) -> None:
+    """Treat scalar, list, and array forms as one symmetric concentration."""
+    dataset = _create_dataset()
+    expected = _partition_row_ids(
+        _create_partitioner(
+            dataset,
+            partition_sizes=[30, 30, 30],
+            alpha=1.0,
+            seed=123,
+        )
+    )
+    actual = _partition_row_ids(
+        _create_partitioner(
+            dataset,
+            partition_sizes=[30, 30, 30],
+            alpha=alpha,
+            seed=123,
+        )
+    )
+
+    assert actual == expected
+
+
+def test_seed_reproduces_and_changes_loaded_membership() -> None:
+    """Reproduce one draw while allowing a different seed to change it."""
+    dataset = _create_dataset()
+    first = _create_partitioner(
+        dataset,
+        partition_sizes=[30, 30, 30],
+        seed=1,
+    )
+    replay = _create_partitioner(
+        dataset,
+        partition_sizes=[30, 30, 30],
+        seed=1,
+    )
+    different_seed = _create_partitioner(
+        dataset,
+        partition_sizes=[30, 30, 30],
+        seed=2,
+    )
+
+    first_row_ids = _partition_row_ids(first)
+
+    assert _partition_row_ids(replay) == first_row_ids
+    assert _partition_row_ids(different_seed) != first_row_ids
+
+
+def test_lower_alpha_produces_more_label_concentration() -> None:
+    """Make a low concentration parameter create stronger label skew."""
+    num_rows = 1_200
+    dataset = _create_dataset(num_rows=num_rows, num_labels=4)
+
+    def mean_label_concentration(alpha: float) -> float:
+        concentrations = []
+        for seed in range(5):
+            partitioner = _create_partitioner(
+                dataset,
+                partition_sizes=[300, 300, 300, 300],
+                alpha=alpha,
+                seed=seed,
             )
-            partitioner = InnerDirichletPartitioner(
-                partition_sizes=[30, 30, 30],
-                alpha=[0.1, 1.0, 10.0],
-                partition_by="labels",
-                shuffle=False,
-                seed=42,
-            )
-            partitioner.dataset = dataset
-
-            counts = []
+            largest_label_counts: list[int] = []
             for partition_id in range(partitioner.num_partitions):
-                partition_labels = list(
-                    partitioner.load_partition(partition_id)["labels"]
-                )
-                counts.append([partition_labels.count(label) for label in (0, 1, 2)])
-            return counts
+                counts = Counter(partitioner.load_partition(partition_id)["label"])
+                largest_label_counts.append(max(counts.values()))
+            concentrations.append(sum(largest_label_counts) / num_rows)
+        return float(np.mean(concentrations))
 
-        self.assertEqual(
-            partition_label_counts([0, 1, 2] * 30),
-            partition_label_counts([2, 0, 1] * 30),
+    low_alpha_concentration = mean_label_concentration(0.1)
+    high_alpha_concentration = mean_label_concentration(100.0)
+
+    # Require a material aggregate effect while allowing normal per-draw variation.
+    assert low_alpha_concentration > high_alpha_concentration + 0.2
+
+
+def test_undersubscribed_sizes_warn_and_select_a_subset() -> None:
+    """Warn and assign the requested subset when sizes omit source rows."""
+    dataset = _create_dataset(num_rows=12)
+    partitioner = _create_partitioner(
+        dataset,
+        partition_sizes=[2, 3, 4],
+    )
+
+    with pytest.warns(UserWarning, match="does not sum to the whole dataset size"):
+        partition_row_ids = _partition_row_ids(partitioner)
+
+    assigned_row_ids = [row_id for rows in partition_row_ids for row_id in rows]
+    assert [len(rows) for rows in partition_row_ids] == [2, 3, 4]
+    assert len(assigned_row_ids) == 9
+    assert len(set(assigned_row_ids)) == 9
+    assert set(assigned_row_ids) < set(range(dataset.num_rows))
+
+
+@pytest.mark.parametrize("partition_id", [-1, 3])
+def test_partition_id_must_be_in_range(partition_id: int) -> None:
+    """Reject partition IDs outside the configured range."""
+    partitioner = _create_partitioner(
+        _create_dataset(),
+        partition_sizes=[30, 30, 30],
+    )
+
+    with pytest.raises(KeyError):
+        partitioner.load_partition(partition_id)
+
+
+@pytest.mark.parametrize(
+    "alpha",
+    [
+        pytest.param(0, id="zero-scalar"),
+        pytest.param(-0.5, id="negative-scalar"),
+        pytest.param([0.5, 0.0, 0.5], id="zero-list-element"),
+        pytest.param(np.array([0.5, -0.5, 0.5]), id="negative-array-element"),
+    ],
+)
+def test_alpha_values_must_be_positive(alpha: Alpha) -> None:
+    """Reject non-positive scalar and vector concentration values after binding."""
+    partitioner = _create_partitioner(
+        _create_dataset(),
+        partition_sizes=[30, 30, 30],
+        alpha=alpha,
+    )
+
+    with pytest.raises(ValueError, match="strictly greater than zero"):
+        partitioner.load_partition(0)
+
+
+@pytest.mark.parametrize(
+    "alpha",
+    [
+        pytest.param([1.0, 1.0], id="list"),
+        pytest.param(np.array([1.0, 1.0]), id="array"),
+    ],
+)
+def test_alpha_length_must_match_unique_classes(alpha: Alpha) -> None:
+    """Reject concentration vectors with the wrong class count."""
+    partitioner = _create_partitioner(
+        _create_dataset(),
+        partition_sizes=[30, 30, 30],
+        alpha=alpha,
+    )
+
+    with pytest.raises(ValueError, match="unique classes"):
+        partitioner.load_partition(0)
+
+
+def test_partition_sizes_must_be_non_negative() -> None:
+    """Reject negative requested partition sizes at construction."""
+    with pytest.raises(ValueError, match="greater or equal to zero"):
+        InnerDirichletPartitioner(
+            partition_sizes=[30, -1, 30],
+            partition_by="label",
+            alpha=1.0,
         )
 
-    def test_partitions_non_zero_based_and_string_labels(self) -> None:
-        """Partition datasets whose labels are not zero-based class indices."""
-        label_columns: list[list[int] | list[str]] = [
-            [10, 20, 30] * 4,
-            ["cat", "dog", "bird"] * 4,
-        ]
 
-        for labels in label_columns:
-            with self.subTest(labels=labels):
-                dataset = Dataset.from_dict(
-                    {"labels": labels, "features": list(range(len(labels)))}
-                )
-                partitioner = InnerDirichletPartitioner(
-                    partition_sizes=[4, 4, 4],
-                    alpha=1.0,
-                    partition_by="labels",
-                    shuffle=False,
-                    seed=42,
-                )
-                partitioner.dataset = dataset
+def test_partition_sizes_cannot_exceed_rows() -> None:
+    """Reject a total requested size larger than the bound dataset."""
+    partitioner = _create_partitioner(
+        _create_dataset(num_rows=90),
+        partition_sizes=[40, 30, 30],
+    )
 
-                assigned_features = [
-                    feature
-                    for partition_id in range(partitioner.num_partitions)
-                    for feature in partitioner.load_partition(partition_id)["features"]
-                ]
-
-                self.assertCountEqual(assigned_features, range(len(dataset)))
-
-    def test_correct_num_of_partitions(self) -> None:
-        """Test correct number of partitions."""
-        num_rows = 113
-        partition_by = "labels"
-        alpha = 1.0
-        partition_sizes = [20, 20, 30, 43]
-
-        _, partitioner = _dummy_setup(num_rows, partition_by, partition_sizes, alpha)
-        _ = partitioner.load_partition(0)
-        self.assertEqual(
-            len(partitioner._partition_id_to_indices.keys()), len(partition_sizes)
-        )
-
-    def test_correct_partition_sizes(self) -> None:
-        """Test correct partition sizes."""
-        num_rows = 113
-        partition_by = "labels"
-        alpha = 1.0
-        partition_sizes = [20, 20, 30, 43]
-
-        _, partitioner = _dummy_setup(num_rows, partition_by, partition_sizes, alpha)
-        _ = partitioner.load_partition(0)
-        sizes_created = [
-            len(indices) for indices in partitioner._partition_id_to_indices.values()
-        ]
-        self.assertEqual(sorted(sizes_created), partition_sizes)
+    with pytest.raises(ValueError, match="sum of the `partition_sizes`"):
+        partitioner.load_partition(0)
 
 
-class TestInnerDirichletPartitionerFailure(unittest.TestCase):
-    """Test InnerDirichletPartitioner failures (exceptions) by incorrect usage."""
+def test_partition_column_must_exist() -> None:
+    """Reject a missing label column."""
+    partitioner = InnerDirichletPartitioner(
+        partition_sizes=[10, 10],
+        partition_by="missing",
+        alpha=1.0,
+    )
+    partitioner.dataset = Dataset.from_dict({"row_id": list(range(20))})
 
-    def test_incorrect_shape_of_alpha(self) -> None:
-        """Test the alpha shape not equal to the number of unique classes."""
-        num_rows = 113
-        partition_by = "labels"
-        alpha = [1.0, 1.0]
-        partition_sizes = [20, 20, 30, 43]
-
-        _, partitioner = _dummy_setup(num_rows, partition_by, partition_sizes, alpha)
-        with self.assertRaises(ValueError):
-            _ = partitioner.load_partition(0)
-
-    def test_too_big_sum_of_partition_sizes(self) -> None:
-        """Test sum of partition_sizes greater than the size of the dataset."""
-        num_rows = 113
-        partition_by = "labels"
-        alpha = 1.0
-        partition_sizes = [60, 60, 30, 43]
-
-        _, partitioner = _dummy_setup(num_rows, partition_by, partition_sizes, alpha)
-        with self.assertRaises(ValueError):
-            _ = partitioner.load_partition(0)
-
-
-if __name__ == "__main__":
-    unittest.main()
+    with pytest.raises(ValueError, match="missing"):
+        partitioner.load_partition(0)
