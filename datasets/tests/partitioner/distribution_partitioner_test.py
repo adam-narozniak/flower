@@ -130,6 +130,42 @@ def test_raw_distribution_maps_labels_to_expected_partitions(
     assert sorted(assigned_row_ids) == list(range(dataset.num_rows))
 
 
+def test_raw_distribution_repeats_label_cycle_across_partitions() -> None:
+    """Map later distribution buckets after the first complete label cycle."""
+    dataset = _create_dataset([6, 8, 10, 12])
+    partitioner = _create_partitioner(
+        dataset,
+        distribution=np.array(
+            [
+                [1, 5],
+                [2, 6],
+                [3, 7],
+                [4, 8],
+            ]
+        ),
+        num_partitions=8,
+        num_unique_labels_per_partition=1,
+    )
+
+    partitions = _load_partitions(partitioner)
+    label_counts = [dict(Counter(partition["label"])) for partition in partitions]
+    assigned_row_ids = [
+        row_id for partition in partitions for row_id in partition["row_id"]
+    ]
+
+    assert label_counts == [
+        {0: 1},
+        {1: 2},
+        {2: 3},
+        {3: 4},
+        {0: 5},
+        {1: 6},
+        {2: 7},
+        {3: 8},
+    ]
+    assert sorted(assigned_row_ids) == list(range(dataset.num_rows))
+
+
 def test_rescaling_maps_divisible_label_counts_exactly() -> None:
     """Rescale every label while preserving its partition mapping and all rows."""
     dataset = _create_dataset([20, 20, 20, 20])
