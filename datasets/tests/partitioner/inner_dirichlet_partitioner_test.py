@@ -14,6 +14,7 @@
 # ==============================================================================
 """Tests for InnerDirichletPartitioner."""
 
+import warnings
 from collections import Counter
 
 import numpy as np
@@ -91,7 +92,9 @@ def test_partitions_have_requested_sizes_and_cover_rows_exactly_once(
         partition_sizes=partition_sizes,
     )
 
-    partition_row_ids = _partition_row_ids(partitioner)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        partition_row_ids = _partition_row_ids(partitioner)
     assigned_row_ids = [row_id for rows in partition_row_ids for row_id in rows]
 
     assert partitioner.num_partitions == 4
