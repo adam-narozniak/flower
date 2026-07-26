@@ -12,311 +12,213 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-"""Test GroupedNaturalIdPartitioner."""
+"""Tests for GroupedNaturalIdPartitioner."""
 
-
-import unittest
 from typing import Literal
 
-from parameterized import parameterized, parameterized_class
+import pytest
 
 from datasets import Dataset
-from flwr_datasets.partitioner.grouped_natural_id_partitioner import (
-    GroupedNaturalIdPartitioner,
-)
+from flwr_datasets.partitioner import GroupedNaturalIdPartitioner
+
+Mode = Literal["allow-smaller", "allow-bigger", "drop-reminder", "strict"]
 
 
-def _create_dataset(num_rows: int, n_unique_natural_ids: int) -> Dataset:
-    """Create dataset based on the number of rows and unique natural ids."""
-    data = {
-        "features": list(range(num_rows)),
-        "natural_id": [f"{i % n_unique_natural_ids}" for i in range(num_rows)],
-        "labels": [i % 2 for i in range(num_rows)],
+def _create_dataset(natural_ids: list[str]) -> Dataset:
+    """Create an in-memory dataset with two identifiable rows per natural ID."""
+    repeated_ids = [natural_id for natural_id in natural_ids for _ in range(2)]
+    num_rows = len(repeated_ids)
+    return Dataset.from_dict(
+        {
+            "feature": list(range(num_rows)),
+            "label": [index % 2 for index in range(num_rows)],
+            "natural_id": repeated_ids,
+        }
+    )
+
+
+def _create_partitioner(
+    natural_ids: list[str],
+    group_size: int,
+    mode: Mode,
+    *,
+    sort_unique_ids: bool,
+) -> GroupedNaturalIdPartitioner:
+    """Bind a GroupedNaturalIdPartitioner to an in-memory dataset."""
+    partitioner = GroupedNaturalIdPartitioner(
+        partition_by="natural_id",
+        group_size=group_size,
+        mode=mode,
+        sort_unique_ids=sort_unique_ids,
+    )
+    partitioner.dataset = _create_dataset(natural_ids)
+    return partitioner
+
+
+def _assert_grouping(
+    partitioner: GroupedNaturalIdPartitioner,
+    expected_groups: list[list[str]],
+) -> None:
+    """Assert both public mappings and complete grouped partition rows."""
+    expected_partition_mapping = dict(enumerate(expected_groups))
+    expected_inverse_mapping = {
+        natural_id: partition_id
+        for partition_id, group in expected_partition_mapping.items()
+        for natural_id in group
     }
-    dataset = Dataset.from_dict(data)
-    return dataset
+
+    assert partitioner.num_partitions == len(expected_groups)
+    assert partitioner.partition_id_to_natural_ids == expected_partition_mapping
+    assert partitioner.natural_id_to_partition_id == expected_inverse_mapping
+
+    assigned_natural_ids = [
+        natural_id for group in expected_groups for natural_id in group
+    ]
+    assert len(assigned_natural_ids) == len(set(assigned_natural_ids))
+
+    for partition_id, group in expected_partition_mapping.items():
+        partition = partitioner.load_partition(partition_id)
+        expected_rows = [
+            row
+            for natural_id in group
+            for row in partitioner.dataset
+            if row["natural_id"] == natural_id
+        ]
+
+        assert set(partition["natural_id"]) == set(group)
+        assert list(partition) == expected_rows
 
 
-# mypy: disable-error-code="attr-defined"
-@parameterized_class(
-    ("sort_unique_ids",),
+@pytest.mark.parametrize(
+    ("sort_unique_ids", "expected_groups"),
     [
-        (False,),
-        (True,),
+        (
+            False,
+            [["d", "b"], ["a", "c"], ["g", "f"], ["e"]],
+        ),
+        (
+            True,
+            [["a", "b"], ["c", "d"], ["e", "f"], ["g"]],
+        ),
     ],
 )
-# pylint: disable=no-member
-class TestGroupedNaturalIdPartitioner(unittest.TestCase):
-    """Test GroupedNaturalIdPartitioner."""
-
-    @parameterized.expand(  # type: ignore
-        # num_rows, num_unique_natural_ids, group_size, expected_num_partitions
-        [
-            [10, 10, 2, 5],
-            [11, 10, 2, 5],
-            [100, 10, 2, 5],
-            [12, 6, 3, 2],
-        ]
+def test_sorting_changes_group_assignment(
+    sort_unique_ids: bool, expected_groups: list[list[str]]
+) -> None:
+    """Make sorted and encounter-order grouping observably different."""
+    partitioner = _create_partitioner(
+        ["d", "b", "a", "c", "g", "f", "e"],
+        group_size=2,
+        mode="allow-smaller",
+        sort_unique_ids=sort_unique_ids,
     )
-    def test_strict_mode_num_partitions_and_partition_sizes(
-        self,
-        num_rows: int,
-        num_unique_natural_id: int,
-        group_size: int,
-        expected_num_partitions: int,
-    ) -> None:
-        """Test strict mode with valid group size."""
-        dataset = _create_dataset(num_rows, num_unique_natural_id)
-        partitioner = GroupedNaturalIdPartitioner(
+
+    _assert_grouping(partitioner, expected_groups)
+
+
+@pytest.mark.parametrize(
+    ("mode", "natural_ids", "expected_groups"),
+    [
+        (
+            "allow-bigger",
+            ["a", "b", "c", "d", "e", "f", "g"],
+            [["a", "b", "c"], ["d", "e"], ["f", "g"]],
+        ),
+        (
+            "drop-reminder",
+            ["a", "b", "c", "d", "e", "f", "g"],
+            [["a", "b"], ["c", "d"], ["e", "f"]],
+        ),
+        (
+            "strict",
+            ["a", "b", "c", "d", "e", "f"],
+            [["a", "b"], ["c", "d"], ["e", "f"]],
+        ),
+    ],
+)
+def test_modes_create_expected_groups(
+    mode: Mode, natural_ids: list[str], expected_groups: list[list[str]]
+) -> None:
+    """Apply each remainder mode to explicit natural-ID groups."""
+    partitioner = _create_partitioner(
+        natural_ids,
+        group_size=2,
+        mode=mode,
+        sort_unique_ids=True,
+    )
+
+    _assert_grouping(partitioner, expected_groups)
+
+
+def test_allow_smaller_accepts_group_larger_than_unique_ids() -> None:
+    """Create one smaller group when the requested group is larger."""
+    partitioner = _create_partitioner(
+        ["c", "a", "b"],
+        group_size=5,
+        mode="allow-smaller",
+        sort_unique_ids=True,
+    )
+
+    _assert_grouping(partitioner, [["a", "b", "c"]])
+
+
+@pytest.mark.parametrize("group_size", [0, -1])
+def test_group_size_must_be_positive(group_size: int) -> None:
+    """Reject non-positive group sizes at construction."""
+    with pytest.raises(ValueError, match="must be a positive integer"):
+        GroupedNaturalIdPartitioner(
             partition_by="natural_id",
             group_size=group_size,
-            mode="strict",
-            sort_unique_ids=self.sort_unique_ids,
         )
-        partitioner.dataset = dataset
-        # Trigger partitioning
-        _ = partitioner.load_partition(0)
-        self.assertEqual(partitioner.num_partitions, expected_num_partitions)
 
-    @parameterized.expand(  # type: ignore
-        # num_rows, num_unique_natural_ids, group_size, expected_num_partitions,
-        # expected_num_unique_natural_ids
-        [
-            [10, 10, 2, [2, 2, 2, 2, 2]],
-            [100, 10, 2, [2, 2, 2, 2, 2]],
-            [12, 6, 3, [3, 3]],
-            # The cases in which the partitions should be smaller
-            [10, 7, 2, [2, 2, 2, 1]],
-            [10, 3, 2, [2, 1]],
-        ]
+
+def test_strict_mode_requires_even_groups() -> None:
+    """Reject a strict grouping with a remainder."""
+    partitioner = _create_partitioner(
+        ["a", "b", "c"],
+        group_size=2,
+        mode="strict",
+        sort_unique_ids=True,
     )
-    def test_allow_smaller_mode_num_partitions_and_partition_sizes(
-        self,
-        num_rows: int,
-        num_unique_natural_id: int,
-        group_size: int,
-        expected_num_unique_natural_ids: list[int],
-    ) -> None:
-        """Test allow-smaller mode handles the remainder correctly."""
-        dataset = _create_dataset(num_rows, num_unique_natural_id)
-        partitioner = GroupedNaturalIdPartitioner(
-            partition_by="natural_id",
-            group_size=group_size,
-            mode="allow-smaller",
-            sort_unique_ids=self.sort_unique_ids,
-        )
-        partitioner.dataset = dataset
-        # Trigger partitioning
-        partitions = [
-            partitioner.load_partition(i) for i in range(partitioner.num_partitions)
-        ]
-        unique_natural_ids = [
-            len(partition.unique("natural_id")) for partition in partitions
-        ]
-        self.assertEqual(unique_natural_ids, expected_num_unique_natural_ids)
 
-    @parameterized.expand(  # type: ignore
-        # num_rows, num_unique_natural_ids, group_size, expected_num_partitions,
-        # expected_num_unique_natural_ids
-        [
-            [10, 10, 2, [2, 2, 2, 2, 2]],
-            [100, 10, 2, [2, 2, 2, 2, 2]],
-            [12, 6, 3, [3, 3]],
-            # The cases in which the partitions should be smaller
-            [10, 7, 2, [3, 2, 2]],
-            [10, 3, 2, [3]],
-        ]
+    with pytest.raises(ValueError, match="perfectly divisible by the group size"):
+        _ = partitioner.num_partitions
+
+
+@pytest.mark.parametrize("mode", ["allow-bigger", "drop-reminder", "strict"])
+def test_only_allow_smaller_accepts_oversized_groups(mode: Mode) -> None:
+    """Reject an oversized group in every mode except allow-smaller."""
+    partitioner = _create_partitioner(
+        ["a", "b", "c"],
+        group_size=4,
+        mode=mode,
+        sort_unique_ids=True,
     )
-    def test_allow_bigger_mode_num_partitions_and_partition_sizes(
-        self,
-        num_rows: int,
-        num_unique_natural_id: int,
-        group_size: int,
-        expected_num_unique_natural_ids: list[int],
-    ) -> None:
-        """Test allow-bigger mode handles the remainder correctly."""
-        dataset = _create_dataset(num_rows, num_unique_natural_id)
-        partitioner = GroupedNaturalIdPartitioner(
-            partition_by="natural_id",
-            group_size=group_size,
-            mode="allow-bigger",
-            sort_unique_ids=self.sort_unique_ids,
-        )
-        partitioner.dataset = dataset
-        # Trigger partitioning
-        partitions = [
-            partitioner.load_partition(i) for i in range(partitioner.num_partitions)
-        ]
-        unique_natural_ids = [
-            len(partition.unique("natural_id")) for partition in partitions
-        ]
-        self.assertEqual(unique_natural_ids, expected_num_unique_natural_ids)
 
-    @parameterized.expand(  # type: ignore
-        # num_rows, num_unique_natural_ids, group_size, expected_num_partitions,
-        # expected_num_unique_natural_ids
-        [
-            [10, 10, 2, [2, 2, 2, 2, 2]],
-            [100, 10, 2, [2, 2, 2, 2, 2]],
-            [12, 6, 3, [3, 3]],
-            # The cases in which the partitions should be smaller
-            [10, 7, 2, [2, 2, 2]],
-            [10, 3, 2, [2]],
-        ]
+    with pytest.raises(ValueError, match="group size needs to be smaller"):
+        _ = partitioner.num_partitions
+
+
+def test_mode_must_be_supported() -> None:
+    """Reject an unknown remainder mode when grouping is materialized."""
+    partitioner = GroupedNaturalIdPartitioner(
+        partition_by="natural_id",
+        group_size=2,
+        mode="unknown",  # type: ignore[arg-type]
     )
-    def test_drop_reminder_mode_num_partitions_and_partition_sizes(
-        self,
-        num_rows: int,
-        num_unique_natural_id: int,
-        group_size: int,
-        expected_num_unique_natural_ids: list[int],
-    ) -> None:
-        """Test drop reminder mode."""
-        dataset = _create_dataset(num_rows, num_unique_natural_id)
-        partitioner = GroupedNaturalIdPartitioner(
-            partition_by="natural_id",
-            group_size=group_size,
-            mode="drop-reminder",
-            sort_unique_ids=self.sort_unique_ids,
-        )
-        partitioner.dataset = dataset
-        # Trigger partitioning
-        partitions = [
-            partitioner.load_partition(i) for i in range(partitioner.num_partitions)
-        ]
-        unique_natural_ids = [
-            len(partition.unique("natural_id")) for partition in partitions
-        ]
-        self.assertEqual(unique_natural_ids, expected_num_unique_natural_ids)
+    partitioner.dataset = _create_dataset(["a", "b"])
 
-    @parameterized.expand(  # type: ignore
-        # mode, num_rows, num_unique_natural_ids, group_size
-        [
-            ["strict", 10, 10, 2],
-            ["allow-smaller", 10, 7, 2],
-            ["allow-bigger", 10, 7, 2],
-            ["drop-reminder", 10, 7, 2],
-            ["strict", 12, 6, 3],
-            ["allow-smaller", 12, 6, 3],
-            ["allow-bigger", 12, 6, 3],
-            ["drop-reminder", 12, 6, 3],
-            ["allow-smaller", 10, 2, 3],
-        ]
+    with pytest.raises(ValueError, match="not a valid mode"):
+        _ = partitioner.num_partitions
+
+
+def test_partition_column_must_exist() -> None:
+    """Reject a partition column that is absent from the dataset."""
+    partitioner = GroupedNaturalIdPartitioner(
+        partition_by="missing",
+        group_size=2,
     )
-    def test_no_overlapping_natural_ids(
-        self,
-        mode: Literal["allow-smaller", "allow-bigger", "drop-reminder", "strict"],
-        num_rows: int,
-        num_unique_natural_id: int,
-        group_size: int,
-    ) -> None:
-        """Test that no natural_ids overlap across partitions."""
-        dataset = _create_dataset(num_rows, num_unique_natural_id)
-        partitioner = GroupedNaturalIdPartitioner(
-            partition_by="natural_id",
-            group_size=group_size,
-            mode=mode,
-            sort_unique_ids=self.sort_unique_ids,
-        )
-        partitioner.dataset = dataset
+    partitioner.dataset = _create_dataset(["a", "b"])
 
-        # Trigger partitioning
-        partitions = [
-            partitioner.load_partition(i) for i in range(partitioner.num_partitions)
-        ]
-
-        # Check for overlaps between partitions
-        seen_natural_ids: set[str] = set()
-        for partition in partitions:
-            natural_ids_in_partition = set(partition.unique("natural_id"))
-
-            # Check if there is any overlap with previously seen natural IDs
-            overlap = seen_natural_ids.intersection(natural_ids_in_partition)
-            self.assertTrue(
-                len(overlap) == 0,
-                f"Overlapping natural IDs found between partitions in mode: {mode}. "
-                f"Overlapping IDs: {overlap}",
-            )
-
-            # Add the natural IDs from this partition to the seen set
-            seen_natural_ids.update(natural_ids_in_partition)
-
-    def test_group_size_bigger_than_num_unique_natural_ids_allow_smaller(self) -> None:
-        """Test the allow-smaller mode with group size > number of unique natural ids.
-
-        That's the only mode that should work in this scenario.
-        """
-        dataset = _create_dataset(num_rows=10, n_unique_natural_ids=2)
-        expected_num_unique_natural_ids = [2]
-        partitioner = GroupedNaturalIdPartitioner(
-            partition_by="natural_id",
-            group_size=3,
-            mode="allow-smaller",
-            sort_unique_ids=self.sort_unique_ids,
-        )
-        partitioner.dataset = dataset
-        # Trigger partitioning
-        partitions = [
-            partitioner.load_partition(i) for i in range(partitioner.num_partitions)
-        ]
-        unique_natural_ids = [
-            len(partition.unique("natural_id")) for partition in partitions
-        ]
-
-        self.assertEqual(unique_natural_ids, expected_num_unique_natural_ids)
-
-    def test_strict_mode_with_invalid_group_size(self) -> None:
-        """Test strict mode raises if group_size does not divide unique IDs evenly."""
-        dataset = _create_dataset(num_rows=10, n_unique_natural_ids=3)
-        partitioner = GroupedNaturalIdPartitioner(
-            partition_by="natural_id",
-            group_size=2,
-            mode="strict",
-            sort_unique_ids=self.sort_unique_ids,
-        )
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError) as context:
-            _ = partitioner.load_partition(0)
-        self.assertIn(
-            "Strict mode requires that the number of unique natural ids is perfectly "
-            "divisible by the group size.",
-            str(context.exception),
-        )
-
-    def test_too_big_group_size(self) -> None:
-        """Test raises if the group size > than the number of unique natural ids."""
-        n_unique_natural_ids = 3
-        dataset = _create_dataset(
-            num_rows=10, n_unique_natural_ids=n_unique_natural_ids
-        )
-        partitioner = GroupedNaturalIdPartitioner(
-            partition_by="natural_id",
-            group_size=n_unique_natural_ids + 1,
-            mode="allow-bigger",
-            sort_unique_ids=self.sort_unique_ids,
-        )
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError) as context:
-            _ = partitioner.load_partition(0)
-        self.assertIn(
-            "The group size needs to be smaller than the number of the unique "
-            "natural ids unless you are using allow-smaller mode which will "
-            "result in a single partition.",
-            str(context.exception),
-        )
-
-
-class TestGroupedNaturalIdPartitionerInitialization(unittest.TestCase):
-    """Test constructor validation independent of grouping mode."""
-
-    def test_zero_group_size_raises(self) -> None:
-        """Reject a group size that would cause division by zero."""
-        with self.assertRaisesRegex(ValueError, "positive integer"):
-            GroupedNaturalIdPartitioner(
-                partition_by="natural_id",
-                group_size=0,
-            )
-
-
-if __name__ == "__main__":
-    unittest.main()
+    with pytest.raises(ValueError):
+        _ = partitioner.num_partitions
