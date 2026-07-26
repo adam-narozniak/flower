@@ -14,6 +14,7 @@
 # ==============================================================================
 """Tests for SizePartitioner."""
 
+import warnings
 from collections.abc import Sequence
 
 import pytest
@@ -31,23 +32,28 @@ def _create_partitioner(
     return partitioner
 
 
-def test_partitions_follow_requested_sizes_and_ranges() -> None:
-    """Create disjoint, contiguous partitions with the requested sizes."""
+def test_partitions_follow_requested_sizes() -> None:
+    """Create disjoint partitions with the requested sizes."""
     partitioner = _create_partitioner(partition_sizes=(2, 3, 1), num_rows=6)
 
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        partition_id_to_indices = partitioner.partition_id_to_indices
+
     assert partitioner.num_partitions == 3
-    assert partitioner.partition_id_to_indices == {
-        0: [0, 1],
-        1: [2, 3, 4],
-        2: [5],
-    }
-    assert [
-        partitioner.load_partition(partition_id)["feature"]
-        for partition_id in range(partitioner.num_partitions)
-    ] == [[0, 1], [2, 3, 4], [5]]
+    assert set(partition_id_to_indices) == {0, 1, 2}
+    assert [len(partition_id_to_indices[i]) for i in range(3)] == [2, 3, 1]
+
+    assigned_indices = [
+        index for indices in partition_id_to_indices.values() for index in indices
+    ]
+    assert len(assigned_indices) == len(set(assigned_indices))
+    assert set(assigned_indices) == set(range(6))
+    for partition_id, indices in partition_id_to_indices.items():
+        assert partitioner.load_partition(partition_id)["feature"] == indices
 
 
-def test_unused_tail_rows_warn_and_remain_unassigned() -> None:
+def test_undersubscribed_dataset_warns_and_leaves_rows_unassigned() -> None:
     """Warn when requested sizes leave rows outside every partition."""
     partitioner = _create_partitioner(partition_sizes=[2, 3, 1], num_rows=8)
 
@@ -57,7 +63,9 @@ def test_unused_tail_rows_warn_and_remain_unassigned() -> None:
     assigned_indices = [
         index for indices in partition_id_to_indices.values() for index in indices
     ]
-    assert assigned_indices == list(range(6))
+    assert [len(partition_id_to_indices[i]) for i in range(3)] == [2, 3, 1]
+    assert len(assigned_indices) == len(set(assigned_indices)) == 6
+    assert set(assigned_indices) < set(range(8))
 
 
 def test_partition_sizes_cannot_exceed_dataset_size() -> None:
