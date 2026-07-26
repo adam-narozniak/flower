@@ -39,7 +39,7 @@ taplo fmt --check
 echo "- taplo: done"
 
 echo "- pytest: start"
-python -m pytest tests/
+python -m pytest
 echo "- pytest: done"
 
 echo "- All Python checks passed"
