@@ -47,6 +47,35 @@ def _dummy_setup(
 class TestInnerDirichletPartitionerSuccess(unittest.TestCase):
     """Test InnerDirichletPartitioner used with no exceptions."""
 
+    def test_partitions_non_zero_based_and_string_labels(self) -> None:
+        """Partition datasets whose labels are not zero-based class indices."""
+        label_columns: list[list[int] | list[str]] = [
+            [10, 20, 30] * 4,
+            ["cat", "dog", "bird"] * 4,
+        ]
+
+        for labels in label_columns:
+            with self.subTest(labels=labels):
+                dataset = Dataset.from_dict(
+                    {"labels": labels, "features": list(range(len(labels)))}
+                )
+                partitioner = InnerDirichletPartitioner(
+                    partition_sizes=[4, 4, 4],
+                    alpha=1.0,
+                    partition_by="labels",
+                    shuffle=False,
+                    seed=42,
+                )
+                partitioner.dataset = dataset
+
+                assigned_features = [
+                    feature
+                    for partition_id in range(partitioner.num_partitions)
+                    for feature in partitioner.load_partition(partition_id)["features"]
+                ]
+
+                self.assertCountEqual(assigned_features, range(len(dataset)))
+
     def test_correct_num_of_partitions(self) -> None:
         """Test correct number of partitions."""
         num_rows = 113
