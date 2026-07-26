@@ -36,20 +36,35 @@ Thanks to using Hugging Face's `datasets` used under the hood, Flower Datasets i
 * Jax,
 * Arrow.
 
-Create **custom partitioning schemes** or choose from the **implemented [partitioning schemes](https://flower.ai/docs/datasets/ref-api/flwr_datasets.partitioner.html#module-flwr_datasets.partitioner)**:
+Create **custom partitioning schemes** or choose from the **implemented [partitioning schemes](https://flower.ai/docs/datasets/ref-api/flwr_datasets.partitioner.html#module-flwr_datasets.partitioner)**.
 
-* Partitioner (the abstract base class) `Partitioner`
-* IID partitioning `IidPartitioner(num_partitions)`
-* Dirichlet partitioning `DirichletPartitioner(num_partitions, partition_by, alpha)`
-* Distribution partitioning `DistributionPartitioner(distribution_array, num_partitions, num_unique_labels_per_partition, partition_by, preassigned_num_samples_per_label, rescale)`
-* InnerDirichlet partitioning `InnerDirichletPartitioner(partition_sizes, partition_by, alpha)`
-* Pathological partitioning `PathologicalPartitioner(num_partitions, partition_by, num_classes_per_partition, class_assignment_mode)`
-* Natural ID partitioning `NaturalIdPartitioner(partition_by)`
-* Size based partitioning (the abstract base class for the partitioners dictating the division based the number of samples) `SizePartitioner`
-* Linear partitioning `LinearPartitioner(num_partitions)`
-* Square partitioning `SquarePartitioner(num_partitions)`
-* Exponential partitioning `ExponentialPartitioner(num_partitions)`
-* more to come in the future releases (contributions are welcome).
+Partitioners operate along one of two axes:
+
+* **Horizontal partitioners** divide dataset rows (samples). Each selected row retains the dataset columns.
+* **Vertical partitioners** divide dataset columns (features). Each selected column retains all rows from the bound split. A partition with no columns has zero rows because a Hugging Face `Dataset` cannot retain row cardinality without a schema; add a shared column, or place an active-party column in that partition, when an otherwise empty partition must preserve rows.
+
+`FederatedDataset(shuffle=True)` shuffles rows within each split before preprocessing and partitioner binding. A vertical partitioner's own `shuffle=True` setting instead shuffles the column order before columns are assigned; it does not shuffle rows.
+
+The abstract base class is `Partitioner`. The available horizontal partitioners are:
+
+* IID partitioning `IidPartitioner`
+* Continuous partitioning `ContinuousPartitioner`
+* Dirichlet partitioning `DirichletPartitioner`
+* Distribution partitioning `DistributionPartitioner`
+* Grouped natural ID partitioning `GroupedNaturalIdPartitioner`
+* Function-based size partitioning `IdToSizeFncPartitioner` and its `LinearPartitioner`, `SquarePartitioner`, and `ExponentialPartitioner` subclasses
+* Inner Dirichlet partitioning `InnerDirichletPartitioner`
+* Natural ID partitioning `NaturalIdPartitioner`
+* Pathological partitioning `PathologicalPartitioner`
+* Shard partitioning `ShardPartitioner`
+* Explicit size partitioning `SizePartitioner`
+
+The available vertical partitioners are:
+
+* Even column partitioning `VerticalEvenPartitioner`
+* Size-based column partitioning `VerticalSizePartitioner`
+
+More partitioners can be added in future releases (contributions are welcome).
 <p align="center">
   <img src="./docs/source/_static/readme/comparison_of_partitioning_schemes.png" alt="Comparison of partitioning schemes."/>
   <br>
@@ -65,15 +80,18 @@ Flower Datasets exposes the `FederatedDataset` abstraction to represent the data
 
 Here's a basic quickstart example of how to partition the MNIST dataset:
 
-```
+```python
 from flwr_datasets import FederatedDataset
-from flwr_datasets.partitioners import IidPartitioner
+from flwr_datasets.partitioner import IidPartitioner
 
 # The train split of the MNIST dataset will be partitioned into 100 partitions
 partitioner = IidPartitioner(num_partitions=100)
-fds = FederatedDataset("ylecun/mnist", partitioners={"train": partitioner})
+fds = FederatedDataset(
+    dataset="ylecun/mnist",
+    partitioners={"train": partitioner},
+)
 
-partition = fds.load_partition(0)
+partition = fds.load_partition(partition_id=0)
 
 centralized_data = fds.load_split("test")
 ```

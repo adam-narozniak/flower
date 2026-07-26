@@ -33,6 +33,11 @@ from flwr_datasets.partitioner.vertical_partitioner_utils import (
 class VerticalSizePartitioner(Partitioner):
     """Creates vertical partitions by splitting features (columns) based on sizes.
 
+    Vertical partitioning divides columns rather than rows. Every selected column
+    retains all rows from the bound dataset. A partition with no columns has zero
+    rows because a Hugging Face `Dataset` cannot retain row cardinality without a
+    schema.
+
     The sizes refer to the number of columns after the `drop_columns` are
     dropped. `shared_columns` and `active_party_columns` are excluded and
     added only after the size-based division.
@@ -71,7 +76,8 @@ class VerticalSizePartitioner(Partitioner):
     shared_columns : Optional[Union[str, list[str]]]
         Columns to duplicate into every partition after initial partitioning.
     shuffle : bool
-        Whether to shuffle the order of columns before partitioning.
+        Whether to shuffle the order of columns before partitioning. This does not
+        shuffle rows.
     seed : Optional[int]
         Random seed for shuffling columns. Has no effect if `shuffle=False`.
 

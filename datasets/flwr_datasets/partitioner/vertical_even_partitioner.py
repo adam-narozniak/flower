@@ -32,6 +32,11 @@ from flwr_datasets.partitioner.vertical_partitioner_utils import (
 class VerticalEvenPartitioner(Partitioner):
     """Partitioner that splits features (columns) evenly into vertical partitions.
 
+    Vertical partitioning divides columns rather than rows. Every selected column
+    retains all rows from the bound dataset. A partition with no columns has zero
+    rows because a Hugging Face `Dataset` cannot retain row cardinality without a
+    schema.
+
     Enables selection of "active party" column(s) and placement into
     a specific partition or creation of a new partition just for it.
     Also enables dropping columns and sharing specified columns across
@@ -58,7 +63,8 @@ class VerticalEvenPartitioner(Partitioner):
     shared_columns : Optional[Union[str, list[str]]]
         Columns to duplicate into every partition after initial partitioning.
     shuffle : bool
-        Whether to shuffle the order of columns before partitioning.
+        Whether to shuffle the order of columns before partitioning. This does not
+        shuffle rows.
     seed : Optional[int]
         Random seed for shuffling columns. Has no effect if `shuffle=False`.
 
