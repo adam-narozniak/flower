@@ -114,16 +114,40 @@ class VerticalEvenPartitioner(Partitioner):
         self._rng = np.random.default_rng(seed=self._seed)
 
         self._partition_columns: list[list[str]] | None = None
-        self._partitions_determined = False
+        self._partition_columns_determined = False
 
         self._validate_parameters_in_init()
 
-    def _determine_partitions_if_needed(self) -> None:
-        if self._partitions_determined:
-            return
+    def load_partition(self, partition_id: int) -> datasets.Dataset:
+        """Load a partition based on the partition index.
 
-        if self.dataset is None:
-            raise ValueError("No dataset is set for this partitioner.")
+        Parameters
+        ----------
+        partition_id : int
+            The index that corresponds to the requested partition.
+
+        Returns
+        -------
+        dataset_partition : Dataset
+            Single partition of a dataset.
+        """
+        self._determine_partition_columns_if_needed()
+        assert self._partition_columns is not None
+        if partition_id < 0 or partition_id >= len(self._partition_columns):
+            raise ValueError(f"Invalid partition_id {partition_id}.")
+        columns = self._partition_columns[partition_id]
+        return self.dataset.select_columns(columns)
+
+    @property
+    def num_partitions(self) -> int:
+        """Number of partitions."""
+        self._determine_partition_columns_if_needed()
+        assert self._partition_columns is not None
+        return len(self._partition_columns)
+
+    def _determine_partition_columns_if_needed(self) -> None:
+        if self._partition_columns_determined:
+            return
 
         all_columns = list(self.dataset.column_names)
         self._validate_parameters_while_partitioning(
@@ -150,34 +174,7 @@ class VerticalEvenPartitioner(Partitioner):
                 partition.append(column)
 
         self._partition_columns = partition_columns
-        self._partitions_determined = True
-
-    def load_partition(self, partition_id: int) -> datasets.Dataset:
-        """Load a partition based on the partition index.
-
-        Parameters
-        ----------
-        partition_id : int
-            The index that corresponds to the requested partition.
-
-        Returns
-        -------
-        dataset_partition : Dataset
-            Single partition of a dataset.
-        """
-        self._determine_partitions_if_needed()
-        assert self._partition_columns is not None
-        if partition_id < 0 or partition_id >= len(self._partition_columns):
-            raise ValueError(f"Invalid partition_id {partition_id}.")
-        columns = self._partition_columns[partition_id]
-        return self.dataset.select_columns(columns)
-
-    @property
-    def num_partitions(self) -> int:
-        """Number of partitions."""
-        self._determine_partitions_if_needed()
-        assert self._partition_columns is not None
-        return len(self._partition_columns)
+        self._partition_columns_determined = True
 
     def _validate_parameters_in_init(self) -> None:
         if self._num_partitions < 1:
@@ -204,16 +201,14 @@ class VerticalEvenPartitioner(Partitioner):
         self,
         all_columns: list[str],
         shared_columns: list[str],
-        active_party_column: str | list[str],
+        active_party_columns: list[str],
     ) -> None:
-        if isinstance(active_party_column, str):
-            active_party_column = [active_party_column]
         # Shared columns existence check
         for column in shared_columns:
             if column not in all_columns:
                 raise ValueError(f"Shared column '{column}' not found in the dataset.")
         # Active party columns existence check
-        for column in active_party_column:
+        for column in active_party_columns:
             if column not in all_columns:
                 raise ValueError(
                     f"Active party column '{column}' not found in the dataset."

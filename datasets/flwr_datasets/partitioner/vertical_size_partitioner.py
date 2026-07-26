@@ -124,16 +124,42 @@ class VerticalSizePartitioner(Partitioner):
         self._rng = np.random.default_rng(seed=self._seed)
 
         self._partition_columns: list[list[str]] | None = None
-        self._partitions_determined = False
+        self._partition_columns_determined = False
 
         self._validate_parameters_in_init()
 
-    def _determine_partitions_if_needed(self) -> None:
-        if self._partitions_determined:
-            return
+    def load_partition(self, partition_id: int) -> datasets.Dataset:
+        """Load a partition based on the partition index.
 
-        if self.dataset is None:
-            raise ValueError("No dataset is set for this partitioner.")
+        Parameters
+        ----------
+        partition_id : int
+            The index that corresponds to the requested partition.
+
+        Returns
+        -------
+        dataset_partition : Dataset
+            Single partition of a dataset.
+        """
+        self._determine_partition_columns_if_needed()
+        assert self._partition_columns is not None
+        if partition_id < 0 or partition_id >= len(self._partition_columns):
+            raise IndexError(
+                f"partition_id: {partition_id} out of range <0, {self.num_partitions - 1}>."
+            )
+        columns = self._partition_columns[partition_id]
+        return self.dataset.select_columns(columns)
+
+    @property
+    def num_partitions(self) -> int:
+        """Number of partitions."""
+        self._determine_partition_columns_if_needed()
+        assert self._partition_columns is not None
+        return len(self._partition_columns)
+
+    def _determine_partition_columns_if_needed(self) -> None:
+        if self._partition_columns_determined:
+            return
 
         all_columns = list(self.dataset.column_names)
         columns = [column for column in all_columns if column not in self._drop_columns]
@@ -171,36 +197,7 @@ class VerticalSizePartitioner(Partitioner):
                 partition.append(column)
 
         self._partition_columns = partition_columns
-        self._partitions_determined = True
-
-    def load_partition(self, partition_id: int) -> datasets.Dataset:
-        """Load a partition based on the partition index.
-
-        Parameters
-        ----------
-        partition_id : int
-            The index that corresponds to the requested partition.
-
-        Returns
-        -------
-        dataset_partition : Dataset
-            Single partition of a dataset.
-        """
-        self._determine_partitions_if_needed()
-        assert self._partition_columns is not None
-        if partition_id < 0 or partition_id >= len(self._partition_columns):
-            raise IndexError(
-                f"partition_id: {partition_id} out of range <0, {self.num_partitions - 1}>."
-            )
-        columns = self._partition_columns[partition_id]
-        return self.dataset.select_columns(columns)
-
-    @property
-    def num_partitions(self) -> int:
-        """Number of partitions."""
-        self._determine_partitions_if_needed()
-        assert self._partition_columns is not None
-        return len(self._partition_columns)
+        self._partition_columns_determined = True
 
     def _validate_parameters_in_init(self) -> None:
         if not isinstance(self._partition_sizes, list):
@@ -225,21 +222,12 @@ class VerticalSizePartitioner(Partitioner):
                     "All floats in `partition_sizes` must be >= 0.0 and <= 1.0."
                 )
         elif all(
-            isinstance(coulumn_count, int) for coulumn_count in self._partition_sizes
+            isinstance(column_count, int) for column_count in self._partition_sizes
         ):
-            if any(coulumn_count < 0 for coulumn_count in self._partition_sizes):
+            if any(column_count < 0 for column_count in self._partition_sizes):
                 raise ValueError("All integers in `partition_sizes` must be >= 0.")
         else:
             raise ValueError("`partition_sizes` list must be all floats or all ints.")
-
-        # Validate columns lists
-        for parameter_name, parameter_list in [
-            ("drop_columns", self._drop_columns),
-            ("shared_columns", self._shared_columns),
-            ("active_party_columns", self._active_party_columns),
-        ]:
-            if not all(isinstance(column, str) for column in parameter_list):
-                raise ValueError(f"All entries in {parameter_name} must be strings.")
 
         drop_columns = set(self._drop_columns)
         shared_columns = set(self._shared_columns)
@@ -277,7 +265,7 @@ class VerticalSizePartitioner(Partitioner):
         all_columns: list[str],
         shared_columns: list[str],
         active_party_columns: list[str],
-        num_core_div_columns: int,
+        num_divided_columns: int,
     ) -> None:
         # Drop columns existence check
         for column in self._drop_columns:
@@ -294,7 +282,7 @@ class VerticalSizePartitioner(Partitioner):
                     f"Active party column '{column}' not found in the dataset."
                 )
         if all(isinstance(size, int) for size in self._partition_sizes):
-            if sum(self._partition_sizes) != num_core_div_columns:
+            if sum(self._partition_sizes) != num_divided_columns:
                 raise ValueError(
                     "Sum of partition sizes cannot differ from the total number of columns "
                     "used in the division. Note that shared_columns, drop_columns and"

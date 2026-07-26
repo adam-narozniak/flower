@@ -223,6 +223,30 @@ def test_seed_reproduces_and_changes_shuffled_column_groups() -> None:
     )
 
 
+def test_load_first_and_num_partitions_first_are_equivalent() -> None:
+    """Keep seeded column planning independent of the first public operation."""
+    dataset = create_vertical_dataset([f"feature_{index}" for index in range(9)])
+    load_first = VerticalSizePartitioner(
+        partition_sizes=[3, 3, 3],
+        shuffle=True,
+        seed=123,
+    )
+    metadata_first = VerticalSizePartitioner(
+        partition_sizes=[3, 3, 3],
+        shuffle=True,
+        seed=123,
+    )
+    load_first.dataset = dataset
+    metadata_first.dataset = dataset
+
+    _ = load_first.load_partition(0)
+    assert metadata_first.num_partitions == 3
+
+    assert [partition.column_names for partition in load_partitions(load_first)] == [
+        partition.column_names for partition in load_partitions(metadata_first)
+    ]
+
+
 @pytest.mark.parametrize(
     ("partition_sizes", "message"),
     [
