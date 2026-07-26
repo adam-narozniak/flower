@@ -105,6 +105,35 @@ class TestVerticalSizePartitioner(unittest.TestCase):
         all_cols = p0.column_names + p1.column_names
         self.assertNotIn("drop_me", all_cols)
 
+    def test_missing_drop_column_is_rejected(self) -> None:
+        """Reject a drop name that is absent from the dataset."""
+        columns = ["f1", "f2", "f3", "f4"]
+        dataset = _create_dummy_dataset(columns)
+        partitioner = VerticalSizePartitioner(
+            partition_sizes=[4],
+            drop_columns=["missing"],
+            shuffle=False,
+        )
+        partitioner.dataset = dataset
+
+        with self.assertRaisesRegex(ValueError, "Drop column 'missing' not found"):
+            partitioner.load_partition(0)
+
+    def test_special_column_roles_must_not_overlap(self) -> None:
+        """Reject columns assigned conflicting drop, shared, or active roles."""
+        configurations = [
+            {"drop_columns": ["x"], "shared_columns": ["x"]},
+            {"drop_columns": ["x"], "active_party_columns": ["x"]},
+            {"shared_columns": ["x"], "active_party_columns": ["x"]},
+        ]
+
+        for configuration in configurations:
+            with self.assertRaisesRegex(ValueError, "must not overlap"):
+                VerticalSizePartitioner(
+                    partition_sizes=[1],
+                    **configuration,  # type: ignore[arg-type]
+                )
+
     def test_partitioning_with_shared_columns(self) -> None:
         """Check shared columns added to every partition."""
         columns = ["f1", "f2", "shared"]

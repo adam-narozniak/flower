@@ -136,14 +136,17 @@ class VerticalSizePartitioner(Partitioner):
             raise ValueError("No dataset is set for this partitioner.")
 
         all_columns = list(self.dataset.column_names)
-        self._validate_parameters_while_partitioning(
-            all_columns, self._shared_columns, self._active_party_columns
-        )
         columns = [column for column in all_columns if column not in self._drop_columns]
         columns = [column for column in columns if column not in self._shared_columns]
         columns = [
             column for column in columns if column not in self._active_party_columns
         ]
+        self._validate_parameters_while_partitioning(
+            all_columns,
+            self._shared_columns,
+            self._active_party_columns,
+            len(columns),
+        )
 
         if self._shuffle:
             self._rng.shuffle(columns)
@@ -238,6 +241,20 @@ class VerticalSizePartitioner(Partitioner):
             if not all(isinstance(column, str) for column in parameter_list):
                 raise ValueError(f"All entries in {parameter_name} must be strings.")
 
+        drop_columns = set(self._drop_columns)
+        shared_columns = set(self._shared_columns)
+        active_party_columns = set(self._active_party_columns)
+        overlapping_columns = (
+            (drop_columns & shared_columns)
+            | (drop_columns & active_party_columns)
+            | (shared_columns & active_party_columns)
+        )
+        if overlapping_columns:
+            raise ValueError(
+                "`drop_columns`, `shared_columns`, and `active_party_columns` must not "
+                f"overlap. Found {sorted(overlapping_columns)}."
+            )
+
         valid_modes = {
             "add_to_first",
             "add_to_last",
@@ -260,7 +277,12 @@ class VerticalSizePartitioner(Partitioner):
         all_columns: list[str],
         shared_columns: list[str],
         active_party_columns: list[str],
+        num_core_div_columns: int,
     ) -> None:
+        # Drop columns existence check
+        for column in self._drop_columns:
+            if column not in all_columns:
+                raise ValueError(f"Drop column '{column}' not found in the dataset.")
         # Shared columns existence check
         for column in shared_columns:
             if column not in all_columns:
@@ -271,15 +293,6 @@ class VerticalSizePartitioner(Partitioner):
                 raise ValueError(
                     f"Active party column '{column}' not found in the dataset."
                 )
-        num_columns = len(all_columns)
-        num_cols_unused_in_core_div = 0
-        if self._active_party_columns is not None:
-            num_cols_unused_in_core_div += len(self._active_party_columns)
-        if self._shared_columns is not None:
-            num_cols_unused_in_core_div += len(self._shared_columns)
-        if self._drop_columns is not None:
-            num_cols_unused_in_core_div += len(self._drop_columns)
-        num_core_div_columns = num_columns - num_cols_unused_in_core_div
         if all(isinstance(size, int) for size in self._partition_sizes):
             if sum(self._partition_sizes) != num_core_div_columns:
                 raise ValueError(
