@@ -104,6 +104,26 @@ def test_fixed_seed_reproduces_loaded_partitions() -> None:
     assert _partition_row_ids(first) == _partition_row_ids(second)
 
 
+def test_zero_strictness_uses_seeded_random_assignment() -> None:
+    """Let the seed affect IID row assignment at zero strictness."""
+    first = _create_partitioner(
+        num_partitions=4,
+        strictness=0.0,
+        num_rows=100,
+        shuffle=False,
+        seed=1,
+    )
+    second = _create_partitioner(
+        num_partitions=4,
+        strictness=0.0,
+        num_rows=100,
+        shuffle=False,
+        seed=2,
+    )
+
+    assert _partition_row_ids(first) != _partition_row_ids(second)
+
+
 def test_zero_strictness_is_independent_of_property_values() -> None:
     """Make IID assignments independent of finite property values."""
 
@@ -123,6 +143,29 @@ def test_zero_strictness_is_independent_of_property_values() -> None:
     assert row_ids([1.0] * 20) == expected
     assert row_ids([3.14] * 20) == expected
     assert row_ids([3e38] * 20) == expected
+
+
+def test_strictness_increases_property_partition_association() -> None:
+    """Make a high strictness reflect the property more strongly than a low one."""
+
+    def association(strictness: float) -> float:
+        num_rows = 400
+        partitioner = _create_partitioner(
+            num_partitions=4,
+            strictness=strictness,
+            num_rows=num_rows,
+            shuffle=False,
+            seed=42,
+        )
+        row_to_partition = np.empty(num_rows, dtype=np.int64)
+        for partition_id, row_ids in enumerate(_partition_row_ids(partitioner)):
+            row_to_partition[row_ids] = partition_id
+        return float(np.corrcoef(np.arange(num_rows), row_to_partition)[0, 1])
+
+    low_association = association(0.1)
+    high_association = association(0.9)
+
+    assert high_association > low_association + 0.5
 
 
 def test_max_strictness_orders_values_across_partitions() -> None:
