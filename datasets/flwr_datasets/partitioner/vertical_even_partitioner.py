@@ -33,7 +33,9 @@ class VerticalEvenPartitioner(Partitioner):
     """Partitioner that splits features (columns) evenly into vertical partitions.
 
     Vertical partitioning divides columns rather than rows. Every selected column
-    retains all rows from the bound dataset.
+    retains all rows from the bound dataset. A partition with no columns has zero
+    rows because a Hugging Face `Dataset` cannot retain row cardinality without a
+    schema.
 
     Enables selection of "active party" column(s) and placement into
     a specific partition or creation of a new partition just for it.

@@ -34,7 +34,9 @@ class VerticalSizePartitioner(Partitioner):
     """Creates vertical partitions by splitting features (columns) based on sizes.
 
     Vertical partitioning divides columns rather than rows. Every selected column
-    retains all rows from the bound dataset.
+    retains all rows from the bound dataset. A partition with no columns has zero
+    rows because a Hugging Face `Dataset` cannot retain row cardinality without a
+    schema.
 
     The sizes refer to the number of columns after the `drop_columns` are
     dropped. `shared_columns` and `active_party_columns` are excluded and

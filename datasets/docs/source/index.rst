@@ -104,8 +104,11 @@ Thanks to using Hugging Face's ``datasets`` used under the hood, Flower Datasets
 
 Most partitioners divide dataset rows (samples) and retain the columns in each
 selected row. These are **horizontal partitioners**. **Vertical partitioners**
-instead divide columns (features); they do not divide the row set, so every
-selected column retains all rows from the bound split.
+instead divide columns (features), and every selected column retains all rows
+from the bound split. A partition with no columns has zero rows because a
+Hugging Face ``Dataset`` cannot retain row cardinality without a schema. Add a
+shared column, or place an active-party column in that partition, when an
+otherwise empty partition must preserve rows.
 
 ``FederatedDataset(shuffle=True)`` shuffles rows within each split before
 preprocessing and partitioner binding. The ``shuffle=True`` setting on a vertical
@@ -122,7 +125,8 @@ Here are a few of the ``Partitioners`` that are available (for a full list see
 * InnerDirichlet partitioning ``InnerDirichletPartitioner(partition_sizes, partition_by, alpha)``
 * PathologicalPartitioner ``PathologicalPartitioner(num_partitions, partition_by, num_classes_per_partition, class_assignment_mode)``
 * Natural ID partitioner ``NaturalIdPartitioner(partition_by)``
-* Size partitioner (the abstract base class for the partitioners dictating the division based the number of samples) ``SizePartitioner``
+* Explicit size partitioner ``SizePartitioner(partition_sizes)``
+* Function-based size partitioner ``IdToSizeFncPartitioner``
 * Linear partitioner ``LinearPartitioner(num_partitions)``
 * Square partitioner ``SquarePartitioner(num_partitions)``
 * Exponential partitioner ``ExponentialPartitioner(num_partitions)``

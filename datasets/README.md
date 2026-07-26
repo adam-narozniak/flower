@@ -41,7 +41,7 @@ Create **custom partitioning schemes** or choose from the **implemented [partiti
 Partitioners operate along one of two axes:
 
 * **Horizontal partitioners** divide dataset rows (samples). Each selected row retains the dataset columns.
-* **Vertical partitioners** divide dataset columns (features). They do not divide the row set; each selected column retains all rows from the bound split.
+* **Vertical partitioners** divide dataset columns (features). Each selected column retains all rows from the bound split. A partition with no columns has zero rows because a Hugging Face `Dataset` cannot retain row cardinality without a schema; add a shared column, or place an active-party column in that partition, when an otherwise empty partition must preserve rows.
 
 `FederatedDataset(shuffle=True)` shuffles rows within each split before preprocessing and partitioner binding. A vertical partitioner's own `shuffle=True` setting instead shuffles the column order before columns are assigned; it does not shuffle rows.
 
@@ -52,12 +52,12 @@ The abstract base class is `Partitioner`. The available horizontal partitioners 
 * Dirichlet partitioning `DirichletPartitioner`
 * Distribution partitioning `DistributionPartitioner`
 * Grouped natural ID partitioning `GroupedNaturalIdPartitioner`
-* Function-based size partitioning `IdToSizeFncPartitioner`
+* Function-based size partitioning `IdToSizeFncPartitioner` and its `LinearPartitioner`, `SquarePartitioner`, and `ExponentialPartitioner` subclasses
 * Inner Dirichlet partitioning `InnerDirichletPartitioner`
 * Natural ID partitioning `NaturalIdPartitioner`
 * Pathological partitioning `PathologicalPartitioner`
 * Shard partitioning `ShardPartitioner`
-* Size-based partitioning `SizePartitioner` and its `LinearPartitioner`, `SquarePartitioner`, and `ExponentialPartitioner` subclasses
+* Explicit size partitioning `SizePartitioner`
 
 The available vertical partitioners are:
 
