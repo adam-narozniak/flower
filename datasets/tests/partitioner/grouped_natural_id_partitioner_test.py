@@ -26,7 +26,7 @@ Mode = Literal["allow-smaller", "allow-bigger", "drop-reminder", "strict"]
 
 def _create_dataset(natural_ids: list[str]) -> Dataset:
     """Create an in-memory dataset with two identifiable rows per natural ID."""
-    repeated_ids = [natural_id for natural_id in natural_ids for _ in range(2)]
+    repeated_ids = natural_ids * 2
     num_rows = len(repeated_ids)
     return Dataset.from_dict(
         {
