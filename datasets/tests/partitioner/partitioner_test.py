@@ -68,11 +68,12 @@ def test_dataset_can_be_assigned_once() -> None:
 def test_dataset_cannot_be_reassigned() -> None:
     """Reject a second assignment and keep the stored dataset."""
     dataset = _dataset()
+    replacement = Dataset.from_dict({"feature": [3, 4]})
     partitioner = _DummyPartitioner()
     partitioner.dataset = dataset
 
     with pytest.raises(ValueError, match="assigned only once"):
-        partitioner.dataset = dataset
+        partitioner.dataset = replacement
 
     assert partitioner.dataset is dataset
 

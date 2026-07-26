@@ -54,8 +54,7 @@ def _assert_partition_contract(
     assert partitioner.num_partitions == len(expected_sizes)
     assert [len(partition) for partition in partitions] == expected_sizes
     assert partitioner.partition_id_to_size == dict(enumerate(expected_sizes))
-    assert sorted(assigned_rows) == list(range(sum(expected_sizes)))
-    assert len(assigned_rows) == len(set(assigned_rows))
+    assert sorted(assigned_rows) == list(range(len(partitioner.dataset)))
     for partition_id, partition in enumerate(partitions):
         assert (
             list(partition["feature"])
@@ -85,11 +84,12 @@ def test_custom_function_controls_partition_sizes() -> None:
 @pytest.mark.parametrize(
     ("partitioner_factory", "num_rows", "expected_sizes"),
     [
+        (LinearPartitioner, 7, [7]),
         (LinearPartitioner, 61, [10, 20, 31]),
         (SquarePartitioner, 71, [5, 20, 46]),
         (ExponentialPartitioner, 100, [9, 24, 67]),
     ],
-    ids=["linear", "square", "exponential"],
+    ids=["linear-single", "linear", "square", "exponential"],
 )
 def test_exported_size_curves(
     partitioner_factory: PartitionerFactory,
@@ -97,16 +97,17 @@ def test_exported_size_curves(
     expected_sizes: list[int],
 ) -> None:
     """Produce the documented size curve and assign rounding remainder last."""
-    partitioner = _bind_dataset(partitioner_factory(3), num_rows)
+    partitioner = _bind_dataset(partitioner_factory(len(expected_sizes)), num_rows)
 
     _assert_partition_contract(partitioner, expected_sizes)
 
 
-def test_num_partitions_must_be_positive() -> None:
+@pytest.mark.parametrize("num_partitions", [0, -1])
+def test_num_partitions_must_be_positive(num_partitions: int) -> None:
     """Reject non-positive partition counts at construction."""
     with pytest.raises(ValueError, match="must be greater than zero"):
         IdToSizeFncPartitioner(
-            num_partitions=0,
+            num_partitions=num_partitions,
             partition_id_to_size_fn=np.square,
         )
 

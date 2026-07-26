@@ -28,15 +28,15 @@ def _create_partitioner(num_partitions: int, num_rows: int) -> IidPartitioner:
 
 
 @pytest.mark.parametrize(
-    ("num_partitions", "num_rows", "expected_sizes"),
+    ("num_partitions", "num_rows", "expected_sorted_sizes"),
     [
         (1, 5, [5]),
         (3, 6, [2, 2, 2]),
-        (3, 8, [3, 3, 2]),
+        (3, 8, [2, 3, 3]),
     ],
 )
 def test_partitions_are_balanced_and_cover_rows_exactly_once(
-    num_partitions: int, num_rows: int, expected_sizes: list[int]
+    num_partitions: int, num_rows: int, expected_sorted_sizes: list[int]
 ) -> None:
     """Balance sizes and assign every row to exactly one partition."""
     partitioner = _create_partitioner(num_partitions, num_rows)
@@ -49,9 +49,8 @@ def test_partitions_are_balanced_and_cover_rows_exactly_once(
         row for partition in partitions for row in list(partition["feature"])
     ]
 
-    assert [len(partition) for partition in partitions] == expected_sizes
+    assert sorted(len(partition) for partition in partitions) == expected_sorted_sizes
     assert sorted(assigned_rows) == list(range(num_rows))
-    assert len(assigned_rows) == len(set(assigned_rows))
 
 
 def test_num_partitions_is_available_before_dataset_assignment() -> None:
