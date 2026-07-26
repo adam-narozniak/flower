@@ -12,33 +12,37 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-"""Test ContinuousPartitioner."""
+"""Tests for ContinuousPartitioner."""
 
-# pylint: disable=W0212, R0801, R0917, R0913
-import unittest
+# Test factory mirrors the configurable public constructor.
+# pylint: disable=too-many-arguments
 
 import numpy as np
-from parameterized import parameterized
+import pytest
 
 from datasets import Dataset
-from flwr_datasets.partitioner.continuous_partitioner import ContinuousPartitioner
+from flwr_datasets.partitioner import ContinuousPartitioner
 
 
-def _dummy_setup(
+def _create_partitioner(
+    *,
     num_partitions: int,
     strictness: float,
     num_rows: int,
+    scores: list[float] | None = None,
     partition_by: str = "score",
     shuffle: bool = True,
     seed: int | None = 42,
-) -> tuple[Dataset, ContinuousPartitioner]:
-    """Create a dummy dataset and partitioner for testing."""
-    scores = np.linspace(0, 10, num_rows)
-    data = {
-        partition_by: scores.tolist(),
-        "features": np.random.randn(num_rows).tolist(),
-    }
-    dataset = Dataset.from_dict(data)
+) -> ContinuousPartitioner:
+    """Create a partitioner bound to deterministic, identifiable rows."""
+    if scores is None:
+        scores = np.linspace(0, 10, num_rows).tolist()
+    dataset = Dataset.from_dict(
+        {
+            partition_by: scores,
+            "row_id": list(range(num_rows)),
+        }
+    )
     partitioner = ContinuousPartitioner(
         num_partitions=num_partitions,
         partition_by=partition_by,
@@ -47,196 +51,262 @@ def _dummy_setup(
         seed=seed,
     )
     partitioner.dataset = dataset
-    return dataset, partitioner
+    return partitioner
 
 
-class TestContinuousPartitionerSuccess(unittest.TestCase):
-    """Test ContinuousPartitioner used with no exceptions."""
-
-    @parameterized.expand(
-        [
-            (5, 0.0, 100),
-            (5, 1.0, 100),
-            (3, 0.5, 50),
-        ]
-    )  # type: ignore
-    def test_valid_partition_shapes(
-        self, num_partitions: int, strictness: float, num_rows: int
-    ) -> None:
-        """Check each partition has non-zero and collectively complete indices."""
-        _, partitioner = _dummy_setup(num_partitions, strictness, num_rows)
-        partition_sizes = [
-            len(partitioner.load_partition(pid)) for pid in range(num_partitions)
-        ]
-        self.assertEqual(sum(partition_sizes), num_rows)
-        self.assertTrue(all(size > 0 for size in partition_sizes))
-
-    def test_partition_determinism_with_fixed_seed(self) -> None:
-        """Check partitioning is deterministic given fixed seed and shuffle=True."""
-        _, partitioner_1 = _dummy_setup(4, 0.7, 40, seed=123)
-        _, partitioner_2 = _dummy_setup(4, 0.7, 40, seed=123)
-        idx1 = partitioner_1.partition_id_to_indices
-        idx2 = partitioner_2.partition_id_to_indices
-        self.assertEqual(idx1, idx2)
-
-    def test_partitioning_different_strictness(self) -> None:
-        """Check different strictness lead to different groupings."""
-        _, p_lo = _dummy_setup(4, 0.1, 40, seed=42)
-        _, p_hi = _dummy_setup(4, 0.9, 40, seed=42)
-        self.assertNotEqual(p_lo.partition_id_to_indices, p_hi.partition_id_to_indices)
-
-    def test_num_partitions_property(self) -> None:
-        """Test num_partitions property returns correct value."""
-        _, partitioner = _dummy_setup(3, 0.5, 30)
-        self.assertEqual(partitioner.num_partitions, 3)
-
-    def test_shuffle_false_gives_sorted_groups(self) -> None:
-        """Test when shuffle=False, partition indices are sorted."""
-        _, partitioner = _dummy_setup(3, 1.0, 30, shuffle=False)
-        for indices in partitioner.partition_id_to_indices.values():
-            self.assertTrue(indices == sorted(indices))
-
-    def test_strictness_zero_partitions_have_uniform_distribution(self) -> None:
-        """With strictness=0, partitions should sample like global distribution."""
-        num_rows = 300
-        num_partitions = 3
-        _, partitioner = _dummy_setup(
-            num_partitions, strictness=0.0, num_rows=num_rows, seed=42
-        )
-
-        global_values = np.linspace(0, 10, num_rows)
-
-        # Create global histogram
-        global_hist, bin_edges = np.histogram(
-            global_values, bins=10, range=(0, 10), density=True
-        )
-
-        for pid in range(num_partitions):
-            partition = partitioner.load_partition(pid)
-            part_values = partition["score"]
-            part_hist, _ = np.histogram(part_values, bins=bin_edges, density=True)
-            np.testing.assert_allclose(part_hist, global_hist, rtol=0.2, atol=0.05)
-
-    def test_strictness_zero_ignores_constant_property_values(self) -> None:
-        """Make zero-strictness assignments independent of property values."""
-
-        def partition_indices(scores: list[float]) -> dict[int, list[int]]:
-            partitioner = ContinuousPartitioner(
-                num_partitions=4,
-                partition_by="score",
-                strictness=0.0,
-                shuffle=False,
-                seed=42,
-            )
-            partitioner.dataset = Dataset.from_dict({"score": scores})
-            return partitioner.partition_id_to_indices
-
-        expected_indices = partition_indices([float(index) for index in range(20)])
-        for constant_value in (1.0, 3.14, 3e38):
-            with self.subTest(constant_value=constant_value):
-                self.assertEqual(
-                    partition_indices([constant_value] * 20),
-                    expected_indices,
-                )
-
-    def test_partitions_are_disjoint(self) -> None:
-        """Ensure no sample index is shared across partitions."""
-        _, partitioner = _dummy_setup(5, 0.8, 50)
-        all_indices = sum(partitioner.partition_id_to_indices.values(), [])
-        self.assertEqual(len(all_indices), len(set(all_indices)))
-
-    def test_partition_per_sample(self) -> None:
-        """Every row in its own partition (extreme non-iid case)."""
-        _, partitioner = _dummy_setup(10, 1.0, 10)
-        for i in range(10):
-            self.assertEqual(len(partitioner.load_partition(i)), 1)
-
-    def test_monotonic_increasing_across_partitions_when_sorted(self) -> None:
-        """With no shuffling and max strictness, partitions follow increasing order."""
-        _, partitioner = _dummy_setup(3, 1.0, 30, shuffle=False)
-        values: list[float] = []
-        for pid in range(3):
-            indices = partitioner.partition_id_to_indices[pid]
-            values.extend(partitioner.dataset["score"][i] for i in indices)
-        self.assertEqual(values, sorted(values))
+def _partition_row_ids(
+    partitioner: ContinuousPartitioner,
+) -> list[list[int]]:
+    """Load every partition and return its row IDs."""
+    return [
+        list(partitioner.load_partition(partition_id)["row_id"])
+        for partition_id in range(partitioner.num_partitions)
+    ]
 
 
-class TestContinuousPartitionerFailure(unittest.TestCase):
-    """Test ContinuousPartitioner failures by incorrect usage."""
+@pytest.mark.parametrize(
+    ("num_partitions", "num_rows"),
+    [(1, 5), (3, 8), (5, 50), (10, 10)],
+)
+def test_partitions_are_balanced_and_cover_rows_exactly_once(
+    num_partitions: int, num_rows: int
+) -> None:
+    """Assign every row once and keep partition sizes within one row."""
+    partitioner = _create_partitioner(
+        num_partitions=num_partitions,
+        strictness=0.5,
+        num_rows=num_rows,
+    )
 
-    def test_invalid_num_partitions(self) -> None:
-        """Raise ValueError for non-positive num_partitions."""
-        with self.assertRaises(ValueError):
-            _ = _dummy_setup(0, 0.5, 10)
+    partition_row_ids = _partition_row_ids(partitioner)
+    assigned_rows = [row_id for rows in partition_row_ids for row_id in rows]
+    sizes = [len(rows) for rows in partition_row_ids]
 
-    def test_invalid_strictness(self) -> None:
-        """Raise ValueError for strictness outside [0, 1]."""
-        with self.assertRaises(ValueError):
-            _ = _dummy_setup(3, -0.1, 10)
-        with self.assertRaises(ValueError):
-            _ = _dummy_setup(3, 1.1, 10)
+    assert sorted(assigned_rows) == list(range(num_rows))
+    assert max(sizes) - min(sizes) <= 1
 
-    def test_missing_column_raises(self) -> None:
-        """Raise KeyError when partition_by column is missing."""
-        data = {
-            "features": list(range(10)),
-        }
-        dataset = Dataset.from_dict(data)
-        partitioner = ContinuousPartitioner(3, partition_by="missing", strictness=0.5)
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError):
-            _ = partitioner.load_partition(0)
 
-    def test_non_finite_value_in_column_raises(self) -> None:
-        """Raise ValueError for non-finite values at every strictness."""
-        for invalid_value in (None, float("nan"), float("inf"), float("-inf")):
-            for strictness in (0.0, 0.5):
-                with self.subTest(invalid_value=invalid_value, strictness=strictness):
-                    dataset = Dataset.from_dict(
-                        {"score": [1.0, invalid_value, 3.0, 4.0]}
-                    )
-                    partitioner = ContinuousPartitioner(
-                        2,
-                        partition_by="score",
-                        strictness=strictness,
-                    )
-                    partitioner.dataset = dataset
+def test_fixed_seed_reproduces_loaded_partitions() -> None:
+    """Return identical row sequences for independently seeded partitioners."""
+    first = _create_partitioner(
+        num_partitions=4,
+        strictness=0.7,
+        num_rows=40,
+        seed=123,
+    )
+    second = _create_partitioner(
+        num_partitions=4,
+        strictness=0.7,
+        num_rows=40,
+        seed=123,
+    )
 
-                    with self.assertRaisesRegex(ValueError, "non-finite"):
-                        _ = partitioner.load_partition(0)
+    assert _partition_row_ids(first) == _partition_row_ids(second)
 
-    def test_zero_stddev_raises(self) -> None:
-        """Raise ValueError when all partition_by values are constant."""
-        data = {
-            "score": [3.14] * 10,  # Constant value
-            "features": list(range(10)),
-        }
-        dataset = Dataset.from_dict(data)
-        partitioner = ContinuousPartitioner(3, partition_by="score", strictness=1.0)
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError):
-            _ = partitioner.load_partition(0)
 
-    def test_large_constant_values_raise_with_positive_strictness(self) -> None:
-        """Reject large constant values that overflow float32 variance."""
-        dataset = Dataset.from_dict({"score": [1e20] * 100})
-        partitioner = ContinuousPartitioner(
+def test_zero_strictness_uses_seeded_random_assignment() -> None:
+    """Let the seed affect IID row assignment at zero strictness."""
+    first = _create_partitioner(
+        num_partitions=4,
+        strictness=0.0,
+        num_rows=100,
+        shuffle=False,
+        seed=1,
+    )
+    replay = _create_partitioner(
+        num_partitions=4,
+        strictness=0.0,
+        num_rows=100,
+        shuffle=False,
+        seed=1,
+    )
+    different_seed = _create_partitioner(
+        num_partitions=4,
+        strictness=0.0,
+        num_rows=100,
+        shuffle=False,
+        seed=2,
+    )
+
+    first_row_ids = _partition_row_ids(first)
+
+    assert _partition_row_ids(replay) == first_row_ids
+    assert _partition_row_ids(different_seed) != first_row_ids
+
+
+def test_zero_strictness_is_independent_of_property_values() -> None:
+    """Make IID assignments independent of finite property values."""
+
+    def row_ids(scores: list[float]) -> list[list[int]]:
+        partitioner = _create_partitioner(
             num_partitions=4,
-            partition_by="score",
-            strictness=0.5,
+            strictness=0.0,
+            num_rows=len(scores),
+            scores=scores,
+            shuffle=False,
             seed=42,
         )
-        partitioner.dataset = dataset
+        return _partition_row_ids(partitioner)
 
-        with self.assertRaises(ValueError):
-            _ = partitioner.load_partition(0)
+    expected = row_ids([float(index) for index in range(20)])
 
-    def test_partition_id_out_of_range(self) -> None:
-        """Raise KeyError if accessing a non-existent partition."""
-        _, partitioner = _dummy_setup(2, 0.5, 10)
-        with self.assertRaises(KeyError):
-            _ = partitioner.load_partition(10)
+    assert row_ids([1.0] * 20) == expected
+    assert row_ids([3.14] * 20) == expected
+    assert row_ids([3e38] * 20) == expected
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_strictness_increases_property_partition_association() -> None:
+    """Make a high strictness reflect the property more strongly than a low one."""
+
+    def association(strictness: float) -> float:
+        num_rows = 400
+        scores = (
+            np.random.default_rng(2026).permutation(num_rows).astype(float).tolist()
+        )
+        partitioner = _create_partitioner(
+            num_partitions=4,
+            strictness=strictness,
+            num_rows=num_rows,
+            scores=scores,
+            shuffle=False,
+            seed=42,
+        )
+        row_to_partition = np.empty(num_rows, dtype=np.int64)
+        for partition_id, row_ids in enumerate(_partition_row_ids(partitioner)):
+            row_to_partition[row_ids] = partition_id
+        score_ranks = np.argsort(np.argsort(scores))
+        return float(np.corrcoef(score_ranks, row_to_partition)[0, 1])
+
+    low_association = association(0.1)
+    high_association = association(0.9)
+
+    assert high_association > low_association + 0.5
+
+
+def test_max_strictness_orders_values_across_partitions() -> None:
+    """Order rows by the continuous property when noise and shuffling are disabled."""
+    partitioner = _create_partitioner(
+        num_partitions=3,
+        strictness=1.0,
+        num_rows=30,
+        shuffle=False,
+    )
+
+    partition_values = [
+        list(partitioner.load_partition(partition_id)["score"])
+        for partition_id in range(partitioner.num_partitions)
+    ]
+    values = [value for partition in partition_values for value in partition]
+
+    assert values == sorted(values)
+    assert all(partition == sorted(partition) for partition in partition_values)
+
+
+def test_num_partitions_is_public() -> None:
+    """Expose the configured number of partitions."""
+    partitioner = _create_partitioner(
+        num_partitions=3,
+        strictness=0.5,
+        num_rows=30,
+    )
+
+    assert partitioner.num_partitions == 3
+
+
+@pytest.mark.parametrize("num_partitions", [0, -1])
+def test_num_partitions_must_be_positive(num_partitions: int) -> None:
+    """Reject non-positive partition counts."""
+    with pytest.raises(ValueError, match="greater than 0"):
+        _create_partitioner(
+            num_partitions=num_partitions,
+            strictness=0.5,
+            num_rows=10,
+        )
+
+
+@pytest.mark.parametrize("strictness", [-0.1, 1.1])
+def test_strictness_must_be_between_zero_and_one(strictness: float) -> None:
+    """Reject strictness outside the closed unit interval."""
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        _create_partitioner(
+            num_partitions=3,
+            strictness=strictness,
+            num_rows=10,
+        )
+
+
+def test_partition_column_must_exist() -> None:
+    """Reject a missing continuous-property column."""
+    dataset = Dataset.from_dict({"row_id": list(range(10))})
+    partitioner = ContinuousPartitioner(
+        num_partitions=3,
+        partition_by="missing",
+        strictness=0.5,
+    )
+    partitioner.dataset = dataset
+
+    with pytest.raises(ValueError, match="missing"):
+        partitioner.load_partition(0)
+
+
+@pytest.mark.parametrize(
+    "invalid_value", [None, float("nan"), float("inf"), float("-inf")]
+)
+@pytest.mark.parametrize("strictness", [0.0, 0.5])
+def test_partition_column_values_must_be_finite(
+    invalid_value: float | None, strictness: float
+) -> None:
+    """Reject missing and infinite continuous-property values."""
+    partitioner = _create_partitioner(
+        num_partitions=2,
+        strictness=strictness,
+        num_rows=4,
+        scores=[1.0, invalid_value, 3.0, 4.0],  # type: ignore[list-item]
+    )
+
+    with pytest.raises(ValueError, match="non-finite"):
+        partitioner.load_partition(0)
+
+
+@pytest.mark.parametrize(
+    ("value", "strictness", "num_rows"),
+    [(3.14, 1.0, 10), (1e20, 0.5, 100)],
+)
+def test_positive_strictness_requires_nonconstant_values(
+    value: float, strictness: float, num_rows: int
+) -> None:
+    """Reject ordinary and very large constant property values."""
+    partitioner = _create_partitioner(
+        num_partitions=4,
+        strictness=strictness,
+        num_rows=num_rows,
+        scores=[value] * num_rows,
+    )
+
+    with pytest.raises(ValueError, match="near-zero std"):
+        partitioner.load_partition(0)
+
+
+def test_num_partitions_cannot_exceed_rows() -> None:
+    """Reject configurations that would create empty partitions."""
+    partitioner = _create_partitioner(
+        num_partitions=4,
+        strictness=0.5,
+        num_rows=3,
+    )
+
+    with pytest.raises(ValueError, match="less than or equal"):
+        partitioner.load_partition(0)
+
+
+@pytest.mark.parametrize("partition_id", [-1, 2])
+def test_partition_id_must_be_in_range(partition_id: int) -> None:
+    """Reject partition IDs outside the configured range."""
+    partitioner = _create_partitioner(
+        num_partitions=2,
+        strictness=0.5,
+        num_rows=10,
+    )
+
+    with pytest.raises(KeyError):
+        partitioner.load_partition(partition_id)
