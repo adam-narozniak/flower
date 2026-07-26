@@ -179,16 +179,19 @@ class ContinuousPartitioner(
 
         # Standardize
         std = np.std(property_values)
-        if std < 1e-6 and self._strictness > 0:
-            raise ValueError(
-                f"Cannot standardize column '{self._partition_by}' "
-                f"because it has near-zero std (std={std}). "
-                "All values are nearly identical, which prevents meaningful non-IID partitioning. "
-                "To resolve this, choose a different partition property "
-                "or set strictness to 0 to enable IID partitioning."
-            )
-
-        standardized_values = (property_values - np.mean(property_values)) / std
+        if std < 1e-6:
+            if self._strictness > 0:
+                raise ValueError(
+                    f"Cannot standardize column '{self._partition_by}' "
+                    f"because it has near-zero std (std={std}). "
+                    "All values are nearly identical, which prevents meaningful "
+                    "non-IID partitioning. To resolve this, choose a different "
+                    "partition property or set strictness to 0 to enable IID "
+                    "partitioning."
+                )
+            standardized_values = np.zeros_like(property_values)
+        else:
+            standardized_values = (property_values - np.mean(property_values)) / std
 
         # Blend noise
         noise = self._rng.normal(loc=0, scale=1, size=len(standardized_values))

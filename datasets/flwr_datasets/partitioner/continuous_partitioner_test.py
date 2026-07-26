@@ -117,6 +117,25 @@ class TestContinuousPartitionerSuccess(unittest.TestCase):
             part_hist, _ = np.histogram(part_values, bins=bin_edges, density=True)
             np.testing.assert_allclose(part_hist, global_hist, rtol=0.2, atol=0.05)
 
+    def test_strictness_zero_ignores_constant_property_values(self) -> None:
+        """Make zero-strictness assignments independent of property values."""
+
+        def partition_indices(scores: list[float]) -> dict[int, list[int]]:
+            partitioner = ContinuousPartitioner(
+                num_partitions=4,
+                partition_by="score",
+                strictness=0.0,
+                shuffle=False,
+                seed=42,
+            )
+            partitioner.dataset = Dataset.from_dict({"score": scores})
+            return partitioner.partition_id_to_indices
+
+        self.assertEqual(
+            partition_indices([1.0] * 20),
+            partition_indices([float(index) for index in range(20)]),
+        )
+
     def test_partitions_are_disjoint(self) -> None:
         """Ensure no sample index is shared across partitions."""
         _, partitioner = _dummy_setup(5, 0.8, 50)
