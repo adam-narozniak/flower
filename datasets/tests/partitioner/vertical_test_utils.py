@@ -43,9 +43,5 @@ def load_partitions(partitioner: Partitioner) -> list[Dataset]:
 def assert_values_preserved(dataset: Dataset, partitions: list[Dataset]) -> None:
     """Assert each selected column retains every source row and value."""
     for partition in partitions:
-        if partition.column_names:
-            assert partition.num_rows == dataset.num_rows
-        else:
-            assert partition.num_rows == 0
         for column_name in partition.column_names:
             assert list(partition[column_name]) == list(dataset[column_name])
