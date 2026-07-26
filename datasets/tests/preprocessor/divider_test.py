@@ -147,6 +147,16 @@ def test_output_cannot_collide_with_retained_split(
         divider(source_dataset)
 
 
+def test_nested_output_cannot_collide_with_retained_split(
+    source_dataset: DatasetDict,
+) -> None:
+    """Apply retained-split collision checks to nested configurations too."""
+    divider = Divider({"train": {"valid": 0.5}})
+
+    with pytest.raises(ValueError, match="duplicated"):
+        divider(source_dataset)
+
+
 def test_nested_outputs_must_have_unique_names() -> None:
     """Reject one output name assigned from more than one source split."""
     with pytest.raises(ValueError, match="contains duplicates"):
