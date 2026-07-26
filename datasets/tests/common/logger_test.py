@@ -244,6 +244,40 @@ def test_telemetry_handler_initialization_is_thread_safe(
     assert len(inspection_lines) == 3
 
 
+def test_telemetry_inspection_survives_application_dict_config() -> None:
+    """Honor explicit inspection after an application disables existing loggers."""
+    script = "\n".join(
+        [
+            "import logging.config",
+            "from flwr_datasets.common import telemetry",
+            "logging.config.dictConfig({'version': 1})",
+            "telemetry.state['source'] = 'source-id'",
+            "telemetry.state['cluster'] = 'cluster-id'",
+            "telemetry.create_event(telemetry.EventType.PING, None)",
+        ]
+    )
+    env = os.environ.copy()
+    env.update(
+        {
+            "FLWR_TELEMETRY_ENABLED": "0",
+            "FLWR_TELEMETRY_LOGGING": "1",
+        }
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+    inspection_lines = [
+        line for line in result.stderr.splitlines() if " - POST - " in line
+    ]
+    assert len(inspection_lines) == 1
+
+
 def test_telemetry_console_inspection_is_reload_safe() -> None:
     """Keep inspection singular despite application logging and a reload."""
     script = "\n".join(

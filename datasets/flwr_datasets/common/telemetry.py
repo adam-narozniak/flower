@@ -44,6 +44,7 @@ _TELEMETRY_HANDLER_LOCK = threading.Lock()
 def _ensure_telemetry_logging_handler() -> None:
     """Install one console handler for explicit telemetry inspection."""
     with _TELEMETRY_HANDLER_LOCK:
+        _INSPECTION_LOGGER.disabled = False
         _INSPECTION_LOGGER.setLevel(logging.DEBUG)
         _INSPECTION_LOGGER.propagate = False
         if any(
