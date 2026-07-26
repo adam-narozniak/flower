@@ -124,6 +124,30 @@ class TestClassConstrainedPartitioner(unittest.TestCase):
             actual_classes.update(np.unique(partition["labels"]))
         self.assertEqual(expected_classes, actual_classes)
 
+    def test_unused_classes_warning_recommends_current_parameter(self) -> None:
+        """Recommend the supported mode instead of a removed parameter."""
+        dataset = _dummy_dataset_setup(
+            num_samples=40,
+            partition_by="labels",
+            num_unique_classes=4,
+            string_partition_by=self.string_partition_by,
+        )
+        partitioner = PathologicalPartitioner(
+            num_partitions=4,
+            partition_by="labels",
+            num_classes_per_partition=1,
+            class_assignment_mode="random",
+            seed=0,
+        )
+        partitioner.dataset = dataset
+
+        with self.assertWarns(UserWarning) as context:
+            _ = partitioner.load_partition(0)
+
+        message = str(context.warning)
+        self.assertIn("class_assignment_mode='first-deterministic'", message)
+        self.assertNotIn("first_class_deterministic_assignment", message)
+
     @parameterized.expand(
         [  # type: ignore
             # num_partitions, num_classes_per_partition, num_samples, num_unique_classes

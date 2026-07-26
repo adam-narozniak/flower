@@ -32,7 +32,7 @@ class VerticalSizePartitioner(Partitioner):
     """Creates vertical partitions by splitting features (columns) based on sizes.
 
     The sizes refer to the number of columns after the `drop_columns` are
-    dropped. `shared_columns` and `active_party_column` are excluded and
+    dropped. `shared_columns` and `active_party_columns` are excluded and
     added only after the size-based division.
 
     Enables selection of "active party" column(s) and placement into
@@ -55,7 +55,7 @@ class VerticalSizePartitioner(Partitioner):
     active_party_columns : Optional[Union[str, list[str]]]
         Column(s) (typically representing labels) associated with the
         "active party" (which can be the server).
-    active_party_columns_mode : Union[Literal[["add_to_first", "add_to_last", "create_as_first", "create_as_last", "add_to_all"], int]
+    active_party_columns_mode : Union[Literal["add_to_first", "add_to_last", "create_as_first", "create_as_last", "add_to_all"], int]
         Determines how to assign the active party columns:
 
         - `"add_to_first"`: Append active party columns to the first partition.

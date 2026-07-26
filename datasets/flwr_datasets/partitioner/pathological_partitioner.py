@@ -189,10 +189,10 @@ class PathologicalPartitioner(Partitioner):
         if len(unused_labels) >= 1:
             warnings.warn(
                 f"Classes: {unused_labels} will NOT be used due to the chosen "
-                f"configuration. If it is undesired behavior consider setting"
-                f" 'first_class_deterministic_assignment=True' which in case when"
-                f" the number of classes is smaller than the number of partitions will "
-                f"utilize all the classes for the created partitions.",
+                "configuration. If this is undesired, consider setting "
+                "`class_assignment_mode='first-deterministic'` to prioritize using "
+                "every class when the number of classes is no greater than the number "
+                "of partitions.",
                 stacklevel=1,
             )
         if self._shuffle:
