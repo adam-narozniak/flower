@@ -1,4 +1,4 @@
-# Copyright 2023 Flower Labs GmbH. All Rights Reserved.
+# Copyright 2026 Flower Labs GmbH. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -26,10 +26,6 @@ from parameterized import parameterized, parameterized_class
 import datasets
 from datasets import Dataset, DatasetDict, concatenate_datasets
 from flwr_datasets.federated_dataset import FederatedDataset
-from flwr_datasets.mock_utils_test import (
-    _load_mocked_dataset,
-    _load_mocked_dataset_dict_by_partial_download,
-)
 from flwr_datasets.partitioner import (
     IidPartitioner,
     NaturalIdPartitioner,
@@ -37,6 +33,10 @@ from flwr_datasets.partitioner import (
     ShardPartitioner,
 )
 from flwr_datasets.preprocessor.divider import Divider
+from tests.mock_utils import (
+    _load_mocked_dataset,
+    _load_mocked_dataset_dict_by_partial_download,
+)
 
 mocked_datasets = ["cifar100", "svhn", "sentiment140", "speech_commands"]
 

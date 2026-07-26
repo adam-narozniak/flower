@@ -26,9 +26,8 @@ import pytest
 import typer
 
 from datasets.load import DatasetNotFoundError
-
-from . import create as create_module
-from .create import create
+from flwr_datasets.cli import create as create_module
+from flwr_datasets.cli.create import create
 
 
 class _FakePartition:
