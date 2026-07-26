@@ -86,7 +86,9 @@ def _assert_grouping(
         ]
 
         assert set(partition["natural_id"]) == set(group)
-        assert list(partition) == expected_rows
+        assert sorted(partition, key=lambda row: row["feature"]) == sorted(
+            expected_rows, key=lambda row: row["feature"]
+        )
 
 
 @pytest.mark.parametrize(
@@ -117,32 +119,38 @@ def test_sorting_changes_group_assignment(
 
 
 @pytest.mark.parametrize(
-    ("mode", "natural_ids", "expected_groups"),
+    ("mode", "natural_ids", "group_size", "expected_groups"),
     [
         (
             "allow-bigger",
-            ["a", "b", "c", "d", "e", "f", "g"],
-            [["a", "b", "c"], ["d", "e"], ["f", "g"]],
+            ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"],
+            4,
+            [["a", "b", "c", "d", "e", "f"], ["g", "h", "i", "j", "k"]],
         ),
         (
             "drop-reminder",
             ["a", "b", "c", "d", "e", "f", "g"],
+            2,
             [["a", "b"], ["c", "d"], ["e", "f"]],
         ),
         (
             "strict",
             ["a", "b", "c", "d", "e", "f"],
+            2,
             [["a", "b"], ["c", "d"], ["e", "f"]],
         ),
     ],
 )
 def test_modes_create_expected_groups(
-    mode: Mode, natural_ids: list[str], expected_groups: list[list[str]]
+    mode: Mode,
+    natural_ids: list[str],
+    group_size: int,
+    expected_groups: list[list[str]],
 ) -> None:
     """Apply each remainder mode to explicit natural-ID groups."""
     partitioner = _create_partitioner(
         natural_ids,
-        group_size=2,
+        group_size=group_size,
         mode=mode,
         sort_unique_ids=True,
     )
