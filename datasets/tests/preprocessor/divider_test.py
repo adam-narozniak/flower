@@ -147,6 +147,20 @@ class TestDividerSplitInference(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "`divide_split`"):
             _ = Divider({"first": 1})(dataset_dict)
 
+    def test_inference_is_reusable_across_different_split_names(self) -> None:
+        """Infer the source independently each time the divider is called."""
+        divider = Divider({"first": 1, "second": 1})
+        first_dataset = DatasetDict({"alpha": Dataset.from_dict({"data": [0, 1]})})
+        second_dataset = DatasetDict({"beta": Dataset.from_dict({"data": [2, 3]})})
+
+        first_result = divider(first_dataset)
+        second_result = divider(second_dataset)
+
+        self.assertEqual(list(first_result["first"]["data"]), [0])
+        self.assertEqual(list(first_result["second"]["data"]), [1])
+        self.assertEqual(list(second_result["first"]["data"]), [2])
+        self.assertEqual(list(second_result["second"]["data"]), [3])
+
 
 class TestDividerIncorrectUseCases(unittest.TestCase):
     """Divider tests."""
