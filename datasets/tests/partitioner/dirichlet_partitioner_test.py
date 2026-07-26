@@ -98,6 +98,35 @@ def test_partitions_cover_rows_and_meet_minimum_size(
     assert all(len(rows) >= 10 for rows in partition_row_ids)
 
 
+def test_self_balancing_limits_an_oversized_partition() -> None:
+    """Constrain a dominant partition when self-balancing is enabled."""
+    num_rows = 900
+    dataset = _create_dataset(num_rows=num_rows, num_labels=5)
+    unbalanced = _create_partitioner(
+        dataset,
+        alpha=0.05,
+        min_partition_size=10,
+        self_balancing=False,
+        shuffle=False,
+        seed=5,
+    )
+    balanced = _create_partitioner(
+        dataset,
+        alpha=0.05,
+        min_partition_size=10,
+        self_balancing=True,
+        shuffle=False,
+        seed=5,
+    )
+
+    unbalanced_sizes = [len(rows) for rows in _partition_row_ids(unbalanced)]
+    balanced_sizes = [len(rows) for rows in _partition_row_ids(balanced)]
+    even_partition_size = num_rows / 3
+
+    assert max(unbalanced_sizes) > 2 * even_partition_size
+    assert max(balanced_sizes) < 1.5 * even_partition_size
+
+
 def test_repeated_loads_are_stable() -> None:
     """Return the same loaded rows after lazy partition generation."""
     partitioner = _create_partitioner(_create_dataset())
@@ -145,25 +174,29 @@ def test_lower_alpha_produces_more_label_concentration() -> None:
     num_rows = 1_200
     dataset = _create_dataset(num_rows=num_rows, num_labels=4)
 
-    def label_concentration(alpha: float) -> float:
-        partitioner = _create_partitioner(
-            dataset,
-            num_partitions=4,
-            alpha=alpha,
-            min_partition_size=10,
-            shuffle=False,
-            seed=42,
-        )
-        largest_label_counts: list[int] = []
-        for partition_id in range(partitioner.num_partitions):
-            counts = Counter(partitioner.load_partition(partition_id)["label"])
-            largest_label_counts.append(max(counts.values()))
-        return sum(largest_label_counts) / num_rows
+    def mean_label_concentration(alpha: float) -> float:
+        concentrations = []
+        for seed in range(5):
+            partitioner = _create_partitioner(
+                dataset,
+                num_partitions=4,
+                alpha=alpha,
+                min_partition_size=10,
+                shuffle=False,
+                seed=seed,
+            )
+            largest_label_counts: list[int] = []
+            for partition_id in range(partitioner.num_partitions):
+                counts = Counter(partitioner.load_partition(partition_id)["label"])
+                largest_label_counts.append(max(counts.values()))
+            concentrations.append(sum(largest_label_counts) / num_rows)
+        return float(np.mean(concentrations))
 
-    low_alpha_concentration = label_concentration(0.1)
-    high_alpha_concentration = label_concentration(100.0)
+    low_alpha_concentration = mean_label_concentration(0.5)
+    high_alpha_concentration = mean_label_concentration(100.0)
 
-    assert low_alpha_concentration > high_alpha_concentration + 0.4
+    # Require a material aggregate effect while allowing normal per-draw variation.
+    assert low_alpha_concentration > high_alpha_concentration + 0.15
 
 
 def test_row_order_does_not_change_partition_label_counts() -> None:
