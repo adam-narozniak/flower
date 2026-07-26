@@ -112,22 +112,12 @@ class InnerDirichletPartitioner(Partitioner):  # pylint: disable=R0902
         # The partitioning is done lazily - only when the first partition is
         # requested. Only the first call creates the indices assignments for all the
         # partition indices.
-        self._check_num_partitions_correctness_if_needed()
-        self._check_partition_sizes_correctness_if_needed()
-        self._check_the_sum_of_partition_sizes()
-        self._determine_num_unique_classes_if_needed()
-        self._alpha = self._initialize_alpha_if_needed(self._initial_alpha)
         self._determine_partition_id_to_indices_if_needed()
         return self.dataset.select(self._partition_id_to_indices[partition_id])
 
     @property
     def num_partitions(self) -> int:
         """Total number of partitions."""
-        self._check_num_partitions_correctness_if_needed()
-        self._check_partition_sizes_correctness_if_needed()
-        self._check_the_sum_of_partition_sizes()
-        self._determine_num_unique_classes_if_needed()
-        self._alpha = self._initialize_alpha_if_needed(self._initial_alpha)
         self._determine_partition_id_to_indices_if_needed()
         return self._num_partitions
 
@@ -195,6 +185,11 @@ class InnerDirichletPartitioner(Partitioner):  # pylint: disable=R0902
         self,
     ) -> None:  # pylint: disable=R0914
         """Create an assignment of indices to the partition indices."""
+        self._check_num_partitions_correctness_if_needed()
+        self._check_partition_sizes_correctness_if_needed()
+        self._check_the_sum_of_partition_sizes()
+        self._determine_num_unique_classes_if_needed()
+        self._alpha = self._initialize_alpha_if_needed(self._initial_alpha)
         if self._partition_id_to_indices_determined:
             return
 

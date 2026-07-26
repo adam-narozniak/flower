@@ -137,6 +137,18 @@ def test_repeated_loads_are_stable() -> None:
     assert second == first
 
 
+def test_load_first_and_num_partitions_first_are_equivalent() -> None:
+    """Keep seeded preparation independent of the first public operation."""
+    dataset = _create_dataset()
+    load_first = _create_partitioner(dataset, alpha=0.5, seed=123)
+    metadata_first = _create_partitioner(dataset, alpha=0.5, seed=123)
+
+    _ = load_first.load_partition(0)
+    assert metadata_first.num_partitions == 3
+
+    assert _partition_row_ids(load_first) == _partition_row_ids(metadata_first)
+
+
 @pytest.mark.parametrize(
     "alpha",
     [
@@ -283,6 +295,18 @@ def test_num_partitions_cannot_exceed_rows_after_binding() -> None:
 
     with pytest.raises(ValueError, match="number of samples"):
         partitioner.load_partition(0)
+
+
+def test_num_partitions_triggers_bound_dataset_validation() -> None:
+    """Retain dataset-dependent validation on metadata access."""
+    partitioner = _create_partitioner(
+        _create_dataset(num_rows=3),
+        num_partitions=4,
+        min_partition_size=1,
+    )
+
+    with pytest.raises(ValueError, match="smaller than the number of samples"):
+        _ = partitioner.num_partitions
 
 
 def test_partition_column_must_exist() -> None:
