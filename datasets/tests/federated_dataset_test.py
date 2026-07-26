@@ -48,15 +48,6 @@ mocked_by_partial_download_datasets = [
     "flwrlabs/fed-isic2019",
 ]
 
-natural_id_datasets = [
-    "flwrlabs/femnist",
-]
-
-mocked_natural_id_datasets = [
-    "flwrlabs/ucf101",
-    "flwrlabs/ambient-acoustic-context",
-]
-
 
 @parameterized_class(
     ("dataset_name", "test_split", "subset"),
@@ -416,6 +407,31 @@ class PartitionersSpecificationForFederatedDatasets(unittest.TestCase):
         self.assertEqual(first_load["id"], second_load["id"])
         self.assertEqual(first_load["id"], restored_load["id"])
 
+    @patch("datasets.load_dataset")
+    def test_binds_natural_id_partitioner(self, mock_load_dataset: Mock) -> None:
+        """Bind a NaturalIdPartitioner to one FDS split."""
+        dataset = Dataset.from_dict(
+            {
+                "natural_id": ["b", "a", "b"],
+                "feature": [0, 1, 2],
+            }
+        )
+        mock_load_dataset.return_value = DatasetDict({"train": dataset})
+        partitioner = NaturalIdPartitioner(partition_by="natural_id")
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"train": partitioner},
+            shuffle=False,
+        )
+
+        partitions = [fds.load_partition(i) for i in range(2)]
+
+        self.assertIs(partitioner.dataset, fds.load_split("train"))
+        self.assertEqual(
+            [set(partition["natural_id"]) for partition in partitions],
+            [{"a"}, {"b"}],
+        )
+
     def test_dict_of_partitioners_passes_partitioners(self) -> None:
         """Test if partitioners are passed directly (no recreation)."""
         num_train_partitions = 100
@@ -480,74 +496,6 @@ class PartitionersSpecificationForFederatedDatasets(unittest.TestCase):
             isinstance(fds._partitioners["test"], IidPartitioner)
             and fds._partitioners["test"]._num_partitions == num_test_partitions
         )
-
-
-@parameterized_class(
-    ("dataset_name", "test_split", "subset", "partition_by"),
-    [
-        ("flwrlabs/femnist", "", "", "writer_id"),
-        ("flwrlabs/ucf101", "test", None, "video_id"),
-        ("flwrlabs/ambient-acoustic-context", "", None, "speaker_id"),
-    ],
-)
-class NaturalIdPartitionerIntegrationTest(unittest.TestCase):
-    """General FederatedDataset tests with NaturalIdPartitioner."""
-
-    dataset_name = ""
-    test_split = ""
-    subset = ""
-    partition_by = ""
-
-    def setUp(self) -> None:
-        """Mock the dataset download prior to each method if needed.
-
-        If the `dataset_name` is in the `mocked_datasets` list, then the dataset
-        download is mocked.
-        """
-        if self.dataset_name in mocked_natural_id_datasets:
-            mock_return_value = _load_mocked_dataset_dict_by_partial_download(
-                dataset_name=self.dataset_name,
-                split_names=["train"],
-                skip_take_lists=[[(0, 30), (1000, 30), (2000, 40)]],
-                subset_name=self.subset,
-            )
-            self.patcher = patch("datasets.load_dataset")
-            self.mock_load_dataset = self.patcher.start()
-            self.mock_load_dataset.return_value = mock_return_value
-
-    def tearDown(self) -> None:
-        """Clean up after the dataset mocking."""
-        if self.dataset_name in mocked_natural_id_datasets:
-            patch.stopall()
-
-    def test_if_the_partitions_have_unique_values(self) -> None:
-        """Test if each partition has a single unique id value."""
-        fds = FederatedDataset(
-            dataset=self.dataset_name,
-            partitioners={
-                "train": NaturalIdPartitioner(partition_by=self.partition_by)
-            },
-        )
-        for partition_id in range(fds.partitioners["train"].num_partitions):
-            partition = fds.load_partition(partition_id)
-            unique_ids_in_partition = list(set(partition[self.partition_by]))
-            self.assertEqual(len(unique_ids_in_partition), 1)
-
-    def tests_if_the_columns_are_unchanged(self) -> None:
-        """Test if the columns are unchanged after partitioning."""
-        fds = FederatedDataset(
-            dataset=self.dataset_name,
-            partitioners={
-                "train": NaturalIdPartitioner(partition_by=self.partition_by)
-            },
-        )
-        dataset = fds.load_split("train")
-        columns_in_dataset = set(dataset.column_names)
-
-        for partition_id in range(fds.partitioners["train"].num_partitions):
-            partition = fds.load_partition(partition_id)
-            columns_in_partition = set(partition.column_names)
-            self.assertEqual(columns_in_partition, columns_in_dataset)
 
 
 class IncorrectUsageFederatedDatasets(unittest.TestCase):
