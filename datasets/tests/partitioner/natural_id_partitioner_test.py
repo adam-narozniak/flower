@@ -71,6 +71,24 @@ def test_mapping_is_independent_of_row_order() -> None:
     assert first.partition_id_to_natural_id == second.partition_id_to_natural_id
 
 
+def test_load_first_and_metadata_first_are_equivalent() -> None:
+    """Keep lazy preparation independent of which public API is used first."""
+    natural_ids = ["b", "a", "c", "b", "a"]
+    load_first = _create_partitioner(natural_ids)
+    metadata_first = _create_partitioner(natural_ids)
+
+    load_first_partition = load_first.load_partition(1)
+    assert metadata_first.num_partitions == 3
+    metadata_first_partition = metadata_first.load_partition(1)
+
+    assert (
+        load_first.partition_id_to_natural_id
+        == metadata_first.partition_id_to_natural_id
+    )
+    assert list(load_first_partition) == list(metadata_first_partition)
+    assert list(load_first.load_partition(1)) == list(load_first_partition)
+
+
 def test_partition_column_must_exist() -> None:
     """Reject a partition column that is absent from the bound dataset."""
     partitioner = NaturalIdPartitioner(partition_by="missing")

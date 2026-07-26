@@ -72,9 +72,6 @@ class GroupedNaturalIdPartitioner(Partitioner):
         sort_unique_ids: bool = False,
     ) -> None:
         super().__init__()
-        self._partition_id_to_natural_ids: dict[int, list[Any]] = {}
-        self._natural_id_to_partition_id: dict[Any, int] = {}
-        self._partition_id_to_indices: dict[int, NDArrayInt] = {}
         self._partition_by = partition_by
         self._mode = mode
         self._sort_unique_ids = sort_unique_ids
@@ -83,11 +80,65 @@ class GroupedNaturalIdPartitioner(Partitioner):
             raise ValueError("group_size must be a positive integer")
         self._group_size = group_size
 
-    def _create_int_partition_id_to_natural_id(self) -> None:
-        """Create a mapping from int indices to unique client ids from dataset.
+        self._partition_id_to_natural_ids: dict[int, list[Any]] = {}
+        self._natural_id_to_partition_id: dict[Any, int] = {}
+        self._partition_id_to_indices: dict[int, NDArrayInt] = {}
 
-        Natural ids come from the column specified in `partition_by`.
+    def load_partition(self, partition_id: int) -> datasets.Dataset:
+        """Load a single partition corresponding to a single `partition_id`.
+
+        The choice of the partition is based on unique integers assigned to each
+        natural id present in the dataset in the `partition_by` column.
+
+
+        Parameters
+        ----------
+        partition_id : int
+            the index that corresponds to the requested partition
+
+        Returns
+        -------
+        dataset_partition : Dataset
+            single dataset partition
         """
+        self._determine_partition_id_to_indices_if_needed()
+        return self.dataset.select(self._partition_id_to_indices[partition_id])
+
+    @property
+    def num_partitions(self) -> int:
+        """Total number of partitions."""
+        self._determine_natural_id_mappings_if_needed()
+        return len(self._partition_id_to_natural_ids)
+
+    @property
+    def partition_id_to_natural_ids(self) -> dict[int, list[Any]]:
+        """Partition id to the corresponding group of natural ids present.
+
+        Natural ids are the unique values in `partition_by` column in dataset.
+        """
+        return self._partition_id_to_natural_ids
+
+    @property
+    def natural_id_to_partition_id(self) -> dict[Any, int]:
+        """Natural id to the corresponding partition id."""
+        return self._natural_id_to_partition_id
+
+    def _determine_natural_id_mappings_if_needed(self) -> None:
+        """Create both directions of the grouped natural ID mapping once."""
+        if self._partition_id_to_natural_ids:
+            return
+        self._create_partition_id_to_natural_ids()
+        self._create_natural_id_to_partition_id()
+
+    def _determine_partition_id_to_indices_if_needed(self) -> None:
+        """Create the partition-to-row-index mapping once."""
+        self._determine_natural_id_mappings_if_needed()
+        if self._partition_id_to_indices:
+            return
+        self._create_partition_id_to_indices()
+
+    def _create_partition_id_to_natural_ids(self) -> None:
+        """Create a mapping from partition IDs to groups of natural IDs."""
         unique_natural_ids = self.dataset.unique(self._partition_by)
         if self._mode != "allow-smaller" and self._group_size > len(unique_natural_ids):
             raise ValueError(
@@ -148,13 +199,8 @@ class GroupedNaturalIdPartitioner(Partitioner):
                 group_of_natural_ids.tolist()
             )
 
-    def _create_natural_id_to_int_partition_id(self) -> None:
-        """Create a mapping from unique client ids from dataset to int indices.
-
-        Natural ids come from the column specified in `partition_by`. This object is
-        inverse of the `self._partition_id_to_natural_id`. This method assumes that
-        `self._partition_id_to_natural_id` already exists.
-        """
+    def _create_natural_id_to_partition_id(self) -> None:
+        """Create the inverse of the partition-to-natural-IDs mapping."""
         self._natural_id_to_partition_id = {}
         for partition_id, natural_ids in self._partition_id_to_natural_ids.items():
             for natural_id in natural_ids:
@@ -175,50 +221,3 @@ class GroupedNaturalIdPartitioner(Partitioner):
             for natural_id in natural_id_group:
                 indices.extend(natural_id_to_indices[natural_id])
             self._partition_id_to_indices[partition_id] = np.array(indices)
-
-    def load_partition(self, partition_id: int) -> datasets.Dataset:
-        """Load a single partition corresponding to a single `partition_id`.
-
-        The choice of the partition is based on unique integers assigned to each
-        natural id present in the dataset in the `partition_by` column.
-
-
-        Parameters
-        ----------
-        partition_id : int
-            the index that corresponds to the requested partition
-
-        Returns
-        -------
-        dataset_partition : Dataset
-            single dataset partition
-        """
-        if len(self._partition_id_to_natural_ids) == 0:
-            self._create_int_partition_id_to_natural_id()
-            self._create_natural_id_to_int_partition_id()
-
-        if len(self._partition_id_to_indices) == 0:
-            self._create_partition_id_to_indices()
-
-        return self.dataset.select(self._partition_id_to_indices[partition_id])
-
-    @property
-    def num_partitions(self) -> int:
-        """Total number of partitions."""
-        if len(self._partition_id_to_natural_ids) == 0:
-            self._create_int_partition_id_to_natural_id()
-            self._create_natural_id_to_int_partition_id()
-        return len(self._partition_id_to_natural_ids)
-
-    @property
-    def partition_id_to_natural_ids(self) -> dict[int, list[Any]]:
-        """Partition id to the corresponding group of natural ids present.
-
-        Natural ids are the unique values in `partition_by` column in dataset.
-        """
-        return self._partition_id_to_natural_ids
-
-    @property
-    def natural_id_to_partition_id(self) -> dict[Any, int]:
-        """Natural id to the corresponding partition id."""
-        return self._natural_id_to_partition_id
