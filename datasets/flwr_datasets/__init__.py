@@ -15,11 +15,19 @@
 """Flower Datasets main package."""
 
 
+import logging as _logging
+
 from flwr_datasets import metrics, partitioner, preprocessor
 from flwr_datasets import utils as utils
 from flwr_datasets import visualization
 from flwr_datasets.common.version import package_version as _package_version
 from flwr_datasets.federated_dataset import FederatedDataset
+
+_PACKAGE_LOGGER = _logging.getLogger(__name__)
+if not any(
+    isinstance(handler, _logging.NullHandler) for handler in _PACKAGE_LOGGER.handlers
+):
+    _PACKAGE_LOGGER.addHandler(_logging.NullHandler())
 
 __all__ = [
     "FederatedDataset",

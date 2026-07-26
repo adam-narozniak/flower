@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import platform
+import threading
 import urllib.request
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -34,30 +35,34 @@ FLWR_TELEMETRY_LOGGING = os.getenv("FLWR_TELEMETRY_LOGGING", "0")
 
 TELEMETRY_EVENTS_URL = "https://telemetry.flower.ai/api/v1/event"
 
-LOGGER_NAME = "flwr-datasets-telemetry"
-LOGGER_LEVEL = logging.DEBUG
+LOGGER = logging.getLogger(__name__)
+_INSPECTION_LOGGER = LOGGER.getChild("inspection")
+_TELEMETRY_HANDLER_NAME = f"{__name__}.inspection"
+_TELEMETRY_HANDLER_LOCK = threading.Lock()
 
 
-def _configure_logger(log_level: int) -> None:
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(log_level)
-    console_handler.setFormatter(
-        logging.Formatter(
-            "%(levelname)s %(name)s %(asctime)s | %(filename)s:%(lineno)d | %(message)s"
+def _ensure_telemetry_logging_handler() -> None:
+    """Install one console handler for explicit telemetry inspection."""
+    with _TELEMETRY_HANDLER_LOCK:
+        _INSPECTION_LOGGER.disabled = False
+        _INSPECTION_LOGGER.setLevel(logging.DEBUG)
+        _INSPECTION_LOGGER.propagate = False
+        if any(
+            handler.get_name() == _TELEMETRY_HANDLER_NAME
+            for handler in _INSPECTION_LOGGER.handlers
+        ):
+            return
+
+        console_handler = logging.StreamHandler()
+        console_handler.set_name(_TELEMETRY_HANDLER_NAME)
+        console_handler.setLevel(logging.DEBUG)
+        console_handler.setFormatter(
+            logging.Formatter(
+                "%(levelname)s %(name)s %(asctime)s | "
+                "%(filename)s:%(lineno)d | %(message)s"
+            )
         )
-    )
-
-    logger = logging.getLogger(LOGGER_NAME)
-    logger.setLevel(log_level)
-    logger.addHandler(console_handler)
-
-
-_configure_logger(LOGGER_LEVEL)
-
-
-def log(msg: str | Exception) -> None:
-    """Log message using logger at DEBUG level."""
-    logging.getLogger(LOGGER_NAME).log(LOGGER_LEVEL, msg)
+        _INSPECTION_LOGGER.addHandler(console_handler)
 
 
 def _get_home() -> Path:
@@ -196,7 +201,8 @@ def create_event(event_type: EventType, event_details: dict[str, Any] | None) ->
     }
     payload_json = json.dumps(payload)
     if FLWR_TELEMETRY_LOGGING == "1":
-        log(" - ".join([date, "POST", payload_json]))
+        _ensure_telemetry_logging_handler()
+        _INSPECTION_LOGGER.debug("%s - POST - %s", date, payload_json)
 
     # If telemetry is not disabled with setting FLWR_TELEMETRY_ENABLED=0
     # create a request and send it to the telemetry backend
@@ -219,6 +225,7 @@ def create_event(event_type: EventType, event_details: dict[str, Any] | None) ->
             return response_json
         except urllib.error.URLError as ex:
             if FLWR_TELEMETRY_LOGGING == "1":
-                log(ex)
+                _ensure_telemetry_logging_handler()
+                _INSPECTION_LOGGER.debug("Telemetry request failed: %s", ex)
 
     return "disabled"
