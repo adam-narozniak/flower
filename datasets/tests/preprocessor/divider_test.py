@@ -123,6 +123,31 @@ class TestDivider(unittest.TestCase):
         self.assertEqual(self.split_name_to_size, split_to_size)
 
 
+class TestDividerSplitInference(unittest.TestCase):
+    """Tests for selecting the split used by a single-level configuration."""
+
+    def test_infers_the_only_dataset_split(self) -> None:
+        """Infer the source split when the dataset contains exactly one split."""
+        dataset_dict = DatasetDict({"only": Dataset.from_dict({"data": [0, 1, 2, 3]})})
+
+        result = Divider({"first": 2, "second": 2})(dataset_dict)
+
+        self.assertEqual(list(result["first"]["data"]), [0, 1])
+        self.assertEqual(list(result["second"]["data"]), [2, 3])
+
+    def test_requires_divide_split_for_a_multi_split_dataset(self) -> None:
+        """Reject an ambiguous single-level configuration with a public error."""
+        dataset_dict = DatasetDict(
+            {
+                "train": Dataset.from_dict({"data": [0, 1]}),
+                "test": Dataset.from_dict({"data": [2, 3]}),
+            }
+        )
+
+        with self.assertRaisesRegex(ValueError, "`divide_split`"):
+            _ = Divider({"first": 1})(dataset_dict)
+
+
 class TestDividerIncorrectUseCases(unittest.TestCase):
     """Divider tests."""
 

@@ -234,9 +234,11 @@ class Divider:
         access to the dataset prior to that).
         """
         if self._config_type == "single-split":
+            # `resplit` infers the source only after validating the dataset split count.
+            if self._divide_split is None:
+                return
             new_splits = list(self._single_split_config.keys())
             all_splits = dataset_splits + new_splits
-            assert self._divide_split is not None
             all_splits.pop(all_splits.index(self._divide_split))
         elif self._config_type == "multiple-splits":
             new_splits = []
