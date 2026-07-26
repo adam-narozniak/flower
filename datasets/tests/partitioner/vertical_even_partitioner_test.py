@@ -124,22 +124,45 @@ def test_drop_shared_and_active_columns_compose() -> None:
 
 
 @pytest.mark.parametrize(
-    ("mode", "expected_num_partitions", "active_partition_ids"),
+    ("mode", "expected_columns"),
     [
-        pytest.param("add_to_first", 2, [0], id="add-first"),
-        pytest.param("add_to_last", 2, [1], id="add-last"),
-        pytest.param("create_as_first", 3, [0], id="create-first"),
-        pytest.param("create_as_last", 3, [2], id="create-last"),
-        pytest.param("add_to_all", 2, [0, 1], id="add-all"),
-        pytest.param(1, 2, [1], id="integer-index"),
+        pytest.param(
+            "add_to_first",
+            [["a", "b", "target"], ["c", "d"]],
+            id="add-first",
+        ),
+        pytest.param(
+            "add_to_last",
+            [["a", "b"], ["c", "d", "target"]],
+            id="add-last",
+        ),
+        pytest.param(
+            "create_as_first",
+            [["target"], ["a", "b"], ["c", "d"]],
+            id="create-first",
+        ),
+        pytest.param(
+            "create_as_last",
+            [["a", "b"], ["c", "d"], ["target"]],
+            id="create-last",
+        ),
+        pytest.param(
+            "add_to_all",
+            [["a", "b", "target"], ["c", "d", "target"]],
+            id="add-all",
+        ),
+        pytest.param(
+            1,
+            [["a", "b"], ["c", "d", "target"]],
+            id="integer-index",
+        ),
     ],
 )
 def test_active_party_modes_place_column_as_requested(
     mode: ActiveMode,
-    expected_num_partitions: int,
-    active_partition_ids: list[int],
+    expected_columns: list[list[str]],
 ) -> None:
-    """Place the active column in exactly the partitions selected by each mode."""
+    """Produce the complete ordered column schema documented by each mode."""
     dataset = _create_dataset(["a", "b", "c", "d", "target"])
     partitioner = VerticalEvenPartitioner(
         num_partitions=2,
@@ -150,23 +173,8 @@ def test_active_party_modes_place_column_as_requested(
     partitioner.dataset = dataset
 
     partitions = _load_partitions(partitioner)
-    actual_active_partition_ids = [
-        partition_id
-        for partition_id, partition in enumerate(partitions)
-        if "target" in partition.column_names
-    ]
-    ordinary_columns = [
-        column_name
-        for partition in partitions
-        for column_name in partition.column_names
-        if column_name != "target"
-    ]
 
-    assert partitioner.num_partitions == expected_num_partitions
-    assert actual_active_partition_ids == active_partition_ids
-    assert Counter(ordinary_columns) == Counter(["a", "b", "c", "d"])
-    if mode in {"create_as_first", "create_as_last"}:
-        assert partitions[active_partition_ids[0]].column_names == ["target"]
+    assert [partition.column_names for partition in partitions] == expected_columns
     _assert_values_preserved(dataset, partitions)
 
 
@@ -233,8 +241,18 @@ def test_active_party_mode_must_be_supported() -> None:
 @pytest.mark.parametrize(
     ("shared_columns", "active_party_columns", "message"),
     [
-        pytest.param(["missing"], None, "Shared column", id="shared"),
-        pytest.param(None, ["missing"], "Active party column", id="active"),
+        pytest.param(
+            ["missing"],
+            None,
+            "Shared column 'missing' not found",
+            id="shared",
+        ),
+        pytest.param(
+            None,
+            ["missing"],
+            "Active party column 'missing' not found",
+            id="active",
+        ),
     ],
 )
 def test_special_columns_must_exist(
