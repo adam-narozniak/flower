@@ -147,18 +147,23 @@ def test_first_deterministic_mode_assigns_mandatory_label(
         assert expected_label in set(partition["label"])
 
 
-def test_random_mode_with_fixed_seed_reproduces_loaded_partitions() -> None:
-    """Return the same shuffled rows for independent partitioners with one seed."""
+def test_random_mode_uses_seeded_class_assignment() -> None:
+    """Reproduce one class assignment while letting a different seed change it."""
     dataset = _create_dataset()
-    first = _create_partitioner(dataset, shuffle=True, seed=123)
-    second = _create_partitioner(dataset, shuffle=True, seed=123)
+    first = _create_partitioner(dataset, shuffle=False, seed=123)
+    replay = _create_partitioner(dataset, shuffle=False, seed=123)
+    different_seed = _create_partitioner(dataset, shuffle=False, seed=124)
 
     first_row_ids = [list(partition["row_id"]) for partition in _load_partitions(first)]
-    second_row_ids = [
-        list(partition["row_id"]) for partition in _load_partitions(second)
+    replay_row_ids = [
+        list(partition["row_id"]) for partition in _load_partitions(replay)
+    ]
+    different_seed_row_ids = [
+        list(partition["row_id"]) for partition in _load_partitions(different_seed)
     ]
 
-    assert first_row_ids == second_row_ids
+    assert replay_row_ids == first_row_ids
+    assert different_seed_row_ids != first_row_ids
 
 
 @pytest.mark.parametrize("string_labels", [False, True], ids=["integer", "string"])
