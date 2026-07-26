@@ -12,224 +12,397 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-"""VerticalSizePartitioner class tests."""
-# mypy: disable-error-code=arg-type
-# pylint: disable=R0902, R0913
-import unittest
+"""Tests for VerticalSizePartitioner."""
 
-import numpy as np
+from collections import Counter
 
-from datasets import Dataset
-from flwr_datasets.partitioner.vertical_size_partitioner import VerticalSizePartitioner
+import pytest
 
-
-def _create_dummy_dataset(column_names: list[str], num_rows: int = 100) -> Dataset:
-    """Create a dataset with random integer data."""
-    rng = np.random.default_rng(seed=42)
-    data = {col: rng.integers(0, 100, size=num_rows).tolist() for col in column_names}
-    return Dataset.from_dict(data)
+from flwr_datasets.partitioner import VerticalSizePartitioner
+from tests.partitioner.vertical_test_utils import (
+    assert_values_preserved,
+    create_vertical_dataset,
+    load_partitions,
+)
 
 
-class TestVerticalSizePartitioner(unittest.TestCase):
-    """Tests for VerticalSizePartitioner."""
+@pytest.mark.parametrize(
+    ("partition_sizes", "column_names", "expected_columns"),
+    [
+        pytest.param([3], ["a", "b", "c"], [["a", "b", "c"]], id="one"),
+        pytest.param(
+            [1, 3, 1],
+            ["a", "b", "c", "d", "e"],
+            [["a"], ["b", "c", "d"], ["e"]],
+            id="uneven",
+        ),
+        pytest.param(
+            [0, 2, 0],
+            ["a", "b"],
+            [[], ["a", "b"], []],
+            id="zero-sized",
+        ),
+    ],
+)
+def test_integer_sizes_assign_columns_exactly(
+    partition_sizes: list[int],
+    column_names: list[str],
+    expected_columns: list[list[str]],
+) -> None:
+    """Assign exact ordered column counts, including documented empty partitions."""
+    dataset = create_vertical_dataset(column_names)
+    partitioner = VerticalSizePartitioner(
+        partition_sizes=partition_sizes,
+        shuffle=False,
+    )
+    partitioner.dataset = dataset
 
-    def test_init_invalid_partition_sizes_type(self) -> None:
-        """Check ValueError if partition_sizes is not a list."""
-        with self.assertRaises(ValueError):
-            VerticalSizePartitioner(partition_sizes="not_a_list")
+    partitions = load_partitions(partitioner)
 
-    def test_init_mixed_partition_sizes_types(self) -> None:
-        """Check ValueError if partition_sizes mix int and float."""
-        with self.assertRaises(ValueError):
-            VerticalSizePartitioner(partition_sizes=[0.5, 1])
+    assert [partition.column_names for partition in partitions] == expected_columns
+    assert_values_preserved(dataset, partitions)
 
-    def test_init_float_partitions_sum_not_one(self) -> None:
-        """Check ValueError if float partitions do not sum to 1."""
-        with self.assertRaises(ValueError):
-            VerticalSizePartitioner(partition_sizes=[0.3, 0.3])
 
-    def test_init_float_partitions_out_of_range(self) -> None:
-        """Check ValueError if any float partition <0 or >1."""
-        with self.assertRaises(ValueError):
-            VerticalSizePartitioner(partition_sizes=[-0.5, 1.5])
+@pytest.mark.parametrize(
+    ("partition_sizes", "column_names", "expected_columns"),
+    [
+        pytest.param([1.0], ["a", "b", "c"], [["a", "b", "c"]], id="one"),
+        pytest.param(
+            [0.5, 0.5],
+            ["a", "b", "c", "d"],
+            [["a", "b"], ["c", "d"]],
+            id="even",
+        ),
+        pytest.param(
+            [0.0, 0.5, 0.5],
+            ["a", "b", "c", "d"],
+            [[], ["a", "b"], ["c", "d"]],
+            id="zero-sized",
+        ),
+    ],
+)
+def test_fraction_sizes_assign_columns_exactly(
+    partition_sizes: list[float],
+    column_names: list[str],
+    expected_columns: list[list[str]],
+) -> None:
+    """Assign divisible fractional column counts exactly."""
+    dataset = create_vertical_dataset(column_names)
+    partitioner = VerticalSizePartitioner(
+        partition_sizes=partition_sizes,
+        shuffle=False,
+    )
+    partitioner.dataset = dataset
 
-    def test_init_int_partitions_negative(self) -> None:
-        """Check ValueError if any int partition size is negative."""
-        with self.assertRaises(ValueError):
-            VerticalSizePartitioner(partition_sizes=[5, -1])
+    partitions = load_partitions(partitioner)
 
-    def test_init_invalid_mode(self) -> None:
-        """Check ValueError if active_party_columns_mode is invalid."""
-        with self.assertRaises(ValueError):
-            VerticalSizePartitioner(
-                partition_sizes=[2, 2], active_party_columns_mode="invalid"
-            )
+    assert [partition.column_names for partition in partitions] == expected_columns
+    assert_values_preserved(dataset, partitions)
 
-    def test_init_active_party_column_invalid_type(self) -> None:
-        """Check ValueError if active_party_column is not str/list."""
-        with self.assertRaises(TypeError):
-            VerticalSizePartitioner(partition_sizes=[2, 2], active_party_columns=123)
 
-    def test_partitioning_with_int_sizes(self) -> None:
-        """Check correct partitioning with integer sizes."""
-        columns = ["f1", "f2", "f3", "f4", "f5"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(partition_sizes=[2, 3], shuffle=False)
-        partitioner.dataset = dataset
-        p0 = partitioner.load_partition(0)
-        p1 = partitioner.load_partition(1)
-        self.assertEqual(len(p0.column_names), 2)
-        self.assertEqual(len(p1.column_names), 3)
+def test_drop_shared_and_active_columns_compose() -> None:
+    """Apply all special-column policies without losing ordinary column values."""
+    dataset = create_vertical_dataset(
+        ["f0", "f1", "f2", "f3", "target", "row_id", "drop_me"]
+    )
+    partitioner = VerticalSizePartitioner(
+        partition_sizes=[2, 2],
+        drop_columns=["drop_me"],
+        shared_columns=["row_id"],
+        active_party_columns=["target"],
+        active_party_columns_mode="add_to_last",
+        shuffle=False,
+    )
+    partitioner.dataset = dataset
 
-    def test_partitioning_with_fraction_sizes(self) -> None:
-        """Check correct partitioning with fraction sizes."""
-        columns = ["f1", "f2", "f3", "f4"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(partition_sizes=[0.5, 0.5], shuffle=False)
-        partitioner.dataset = dataset
-        p0 = partitioner.load_partition(0)
-        p1 = partitioner.load_partition(1)
-        self.assertEqual(len(p0.column_names), 2)
-        self.assertEqual(len(p1.column_names), 2)
+    partitions = load_partitions(partitioner)
 
-    def test_partitioning_with_drop_columns(self) -> None:
-        """Check dropping specified columns before partitioning."""
-        columns = ["f1", "drop_me", "f2", "f3"]
-        dataset = _create_dummy_dataset(columns)
+    assert [partition.column_names for partition in partitions] == [
+        ["f0", "f1", "row_id"],
+        ["f2", "f3", "target", "row_id"],
+    ]
+    assert_values_preserved(dataset, partitions)
+
+
+def test_shared_columns_give_zero_sized_partitions_rows() -> None:
+    """Retain source rows when an otherwise empty partition has a shared column."""
+    dataset = create_vertical_dataset(["a", "b", "row_id"])
+    partitioner = VerticalSizePartitioner(
+        partition_sizes=[0, 2],
+        shared_columns="row_id",
+        shuffle=False,
+    )
+    partitioner.dataset = dataset
+
+    partitions = load_partitions(partitioner)
+
+    assert [partition.column_names for partition in partitions] == [
+        ["row_id"],
+        ["a", "b", "row_id"],
+    ]
+    assert_values_preserved(dataset, partitions)
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_columns"),
+    [
+        pytest.param(
+            "add_to_first",
+            [["a", "b", "target"], ["c", "d"]],
+            id="add-first",
+        ),
+        pytest.param(
+            "add_to_last",
+            [["a", "b"], ["c", "d", "target"]],
+            id="add-last",
+        ),
+        pytest.param(
+            "create_as_first",
+            [["target"], ["a", "b"], ["c", "d"]],
+            id="create-first",
+        ),
+        pytest.param(
+            "create_as_last",
+            [["a", "b"], ["c", "d"], ["target"]],
+            id="create-last",
+        ),
+        pytest.param(
+            "add_to_all",
+            [["a", "b", "target"], ["c", "d", "target"]],
+            id="add-all",
+        ),
+        pytest.param(
+            1,
+            [["a", "b"], ["c", "d", "target"]],
+            id="integer-index",
+        ),
+    ],
+)
+def test_active_party_modes_place_column_as_requested(
+    mode: str | int,
+    expected_columns: list[list[str]],
+) -> None:
+    """Produce the complete ordered column schema documented by each mode."""
+    dataset = create_vertical_dataset(["a", "b", "c", "d", "target"])
+    partitioner = VerticalSizePartitioner(
+        partition_sizes=[2, 2],
+        active_party_columns="target",
+        active_party_columns_mode=mode,  # type: ignore[arg-type]
+        shuffle=False,
+    )
+    partitioner.dataset = dataset
+
+    partitions = load_partitions(partitioner)
+
+    assert [partition.column_names for partition in partitions] == expected_columns
+    assert_values_preserved(dataset, partitions)
+
+
+def test_seed_reproduces_and_changes_shuffled_column_groups() -> None:
+    """Reproduce one shuffled split while allowing another seed to change it."""
+    column_names = [f"feature_{index}" for index in range(9)]
+    dataset = create_vertical_dataset(column_names)
+
+    def partition_columns(seed: int) -> list[list[str]]:
         partitioner = VerticalSizePartitioner(
-            partition_sizes=[2, 1], drop_columns=["drop_me"], shuffle=False
+            partition_sizes=[3, 3, 3],
+            shuffle=True,
+            seed=seed,
         )
         partitioner.dataset = dataset
-        p0 = partitioner.load_partition(0)
-        p1 = partitioner.load_partition(1)
-        all_cols = p0.column_names + p1.column_names
-        self.assertNotIn("drop_me", all_cols)
+        partitions = load_partitions(partitioner)
+        assert_values_preserved(dataset, partitions)
+        return [partition.column_names for partition in partitions]
 
-    def test_missing_drop_column_is_rejected(self) -> None:
-        """Reject a drop name that is absent from the dataset."""
-        columns = ["f1", "f2", "f3", "f4"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(
-            partition_sizes=[4],
-            drop_columns=["missing"],
-            shuffle=False,
+    first = partition_columns(1)
+
+    assert partition_columns(1) == first
+    assert partition_columns(2) != first
+    assert Counter(column for columns in first for column in columns) == Counter(
+        column_names
+    )
+
+
+@pytest.mark.parametrize(
+    ("partition_sizes", "message"),
+    [
+        pytest.param("not-a-list", "must be a list", id="container"),
+        pytest.param([], None, id="empty"),
+        pytest.param([0.5, 1], "all floats or all ints", id="mixed"),
+        pytest.param([0.3, 0.3], "must sum to 1.0", id="fraction-sum"),
+        pytest.param([-0.5, 1.5], "must be >= 0.0", id="fraction-range"),
+        pytest.param([2, -1], "must be >= 0", id="negative-count"),
+    ],
+)
+def test_partition_sizes_must_be_valid(
+    partition_sizes: object,
+    message: str | None,
+) -> None:
+    """Reject unsupported containers, mixed values, and invalid sizes."""
+    with pytest.raises(ValueError, match=message):
+        VerticalSizePartitioner(
+            partition_sizes=partition_sizes,  # type: ignore[arg-type]
         )
-        partitioner.dataset = dataset
 
-        with self.assertRaisesRegex(ValueError, "Drop column 'missing' not found"):
-            partitioner.load_partition(0)
 
-    def test_special_column_roles_must_not_overlap(self) -> None:
-        """Reject columns assigned conflicting drop, shared, or active roles."""
-        configurations = [
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        pytest.param(
+            {"drop_columns": [1, "a"]},
+            "must be strings",
+            id="drop-elements",
+        ),
+        pytest.param(
+            {"shared_columns": ["a", 1]},
+            "must be strings",
+            id="shared-elements",
+        ),
+        pytest.param(
+            {"active_party_columns": ["a", None]},
+            "must be strings",
+            id="active-elements",
+        ),
+        pytest.param(
+            {"drop_columns": 1},
+            "must be a string or a list",
+            id="drop-container",
+        ),
+        pytest.param(
+            {"shared_columns": 1},
+            "must be a string or a list",
+            id="shared-container",
+        ),
+        pytest.param(
+            {"active_party_columns": 1},
+            "must be a string or a list",
+            id="active-container",
+        ),
+    ],
+)
+def test_optional_column_lists_must_contain_strings(
+    arguments: dict[str, object],
+    message: str,
+) -> None:
+    """Reject invalid containers and entries for optional column arguments."""
+    with pytest.raises(TypeError, match=message):
+        VerticalSizePartitioner(
+            partition_sizes=[1],
+            **arguments,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        pytest.param(
             {"drop_columns": ["x"], "shared_columns": ["x"]},
+            id="drop-shared",
+        ),
+        pytest.param(
             {"drop_columns": ["x"], "active_party_columns": ["x"]},
+            id="drop-active",
+        ),
+        pytest.param(
             {"shared_columns": ["x"], "active_party_columns": ["x"]},
-        ]
-
-        for configuration in configurations:
-            with self.assertRaisesRegex(ValueError, "must not overlap"):
-                VerticalSizePartitioner(
-                    partition_sizes=[1],
-                    **configuration,  # type: ignore[arg-type]
-                )
-
-    def test_partitioning_with_shared_columns(self) -> None:
-        """Check shared columns added to every partition."""
-        columns = ["f1", "f2", "shared"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(
-            partition_sizes=[1, 1], shared_columns=["shared"], shuffle=False
+            id="shared-active",
+        ),
+    ],
+)
+def test_special_column_roles_must_not_overlap(
+    arguments: dict[str, list[str]],
+) -> None:
+    """Reject columns assigned conflicting drop, shared, or active roles."""
+    with pytest.raises(ValueError, match="must not overlap"):
+        VerticalSizePartitioner(
+            partition_sizes=[1],
+            **arguments,  # type: ignore[arg-type]
         )
-        partitioner.dataset = dataset
-        p0 = partitioner.load_partition(0)
-        p1 = partitioner.load_partition(1)
-        self.assertIn("shared", p0.column_names)
-        self.assertIn("shared", p1.column_names)
 
-    def test_partitioning_with_active_party_add_to_last(self) -> None:
-        """Check active party columns added to the last partition."""
-        columns = ["f1", "f2", "label"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(
-            partition_sizes=[2],
-            active_party_columns="label",
-            active_party_columns_mode="add_to_last",
-            shuffle=False,
+
+def test_active_party_mode_must_be_supported() -> None:
+    """Reject an unknown string placement mode."""
+    with pytest.raises(ValueError, match="active_party_columns_mode"):
+        VerticalSizePartitioner(
+            partition_sizes=[1],
+            active_party_columns_mode="unsupported",  # type: ignore[arg-type]
         )
-        partitioner.dataset = dataset
-        p0 = partitioner.load_partition(0)
-        self.assertIn("label", p0.column_names)
-
-    def test_partitioning_with_active_party_create_as_first(self) -> None:
-        """Check creating a new first partition for active party cols."""
-        columns = ["f1", "f2", "label"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(
-            partition_sizes=[2],
-            active_party_columns="label",
-            active_party_columns_mode="create_as_first",
-            shuffle=False,
-        )
-        partitioner.dataset = dataset
-        self.assertEqual(partitioner.num_partitions, 2)
-        p0 = partitioner.load_partition(0)
-        p1 = partitioner.load_partition(1)
-        self.assertEqual(p0.column_names, ["label"])
-        self.assertIn("f1", p1.column_names)
-        self.assertIn("f2", p1.column_names)
-
-    def test_partitioning_with_nonexistent_shared_column(self) -> None:
-        """Check ValueError if shared column does not exist."""
-        columns = ["f1", "f2"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(
-            partition_sizes=[1], shared_columns=["nonexistent"], shuffle=False
-        )
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError):
-            partitioner.load_partition(0)
-
-    def test_partitioning_with_nonexistent_active_party_column(self) -> None:
-        """Check ValueError if active party column does not exist."""
-        columns = ["f1", "f2"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(
-            partition_sizes=[1], active_party_columns="missing_label", shuffle=False
-        )
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError):
-            partitioner.load_partition(0)
-
-    def test_sum_of_int_partition_sizes_exceeds_num_columns(self) -> None:
-        """Check ValueError if sum of int sizes > total columns."""
-        columns = ["f1", "f2"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(partition_sizes=[3], shuffle=False)
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError):
-            partitioner.load_partition(0)
-
-    def test_sum_of_int_partition_sizes_indirectly_exceeds_num_columns(self) -> None:
-        """Check ValueError if sum of int sizes > total columns."""
-        columns = ["f1", "f2", "f3"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(
-            partition_sizes=[1, 1], drop_columns=["f3", "f2"], shuffle=False
-        )
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError):
-            partitioner.load_partition(0)
-
-    def test_sum_of_int_partition_sizes_is_smaller_than_num_columns(self) -> None:
-        """Check ValueError if sum of int sizes < total columns."""
-        columns = ["f1", "f2", "f3"]
-        dataset = _create_dummy_dataset(columns)
-        partitioner = VerticalSizePartitioner(partition_sizes=[2], shuffle=False)
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError):
-            partitioner.load_partition(0)
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        pytest.param(
+            {"drop_columns": ["missing"]},
+            "Drop column 'missing' not found",
+            id="drop",
+        ),
+        pytest.param(
+            {"shared_columns": ["missing"]},
+            "Shared column 'missing' not found",
+            id="shared",
+        ),
+        pytest.param(
+            {"active_party_columns": ["missing"]},
+            "Active party column 'missing' not found",
+            id="active",
+        ),
+    ],
+)
+def test_special_columns_must_exist(
+    arguments: dict[str, list[str]],
+    message: str,
+) -> None:
+    """Reject missing drop, shared, and active-party columns after binding."""
+    partitioner = VerticalSizePartitioner(
+        partition_sizes=[4],
+        shuffle=False,
+        **arguments,  # type: ignore[arg-type]
+    )
+    partitioner.dataset = create_vertical_dataset(["a", "b", "c", "d"])
+
+    with pytest.raises(ValueError, match=message):
+        partitioner.load_partition(0)
+
+
+@pytest.mark.parametrize("partition_sizes", [[2], [4]])
+def test_integer_sizes_must_account_for_every_divided_column(
+    partition_sizes: list[int],
+) -> None:
+    """Reject count totals smaller or larger than the available core schema."""
+    partitioner = VerticalSizePartitioner(
+        partition_sizes=partition_sizes,
+        shuffle=False,
+    )
+    partitioner.dataset = create_vertical_dataset(["a", "b", "c"])
+
+    with pytest.raises(ValueError, match="Sum of partition sizes cannot differ"):
+        partitioner.load_partition(0)
+
+
+@pytest.mark.parametrize("mode", [-1, 2])
+def test_integer_active_party_mode_must_be_in_range(mode: int) -> None:
+    """Reject active-party target indices outside the base partition range."""
+    partitioner = VerticalSizePartitioner(
+        partition_sizes=[2, 2],
+        active_party_columns="target",
+        active_party_columns_mode=mode,
+        shuffle=False,
+    )
+    partitioner.dataset = create_vertical_dataset(["a", "b", "c", "d", "target"])
+
+    with pytest.raises(ValueError, match="Invalid partition index"):
+        partitioner.load_partition(0)
+
+
+@pytest.mark.parametrize("partition_id", [-1, 2])
+def test_partition_id_must_be_in_range(partition_id: int) -> None:
+    """Reject loaded partition IDs outside the determined partition range."""
+    partitioner = VerticalSizePartitioner(
+        partition_sizes=[2, 2],
+        shuffle=False,
+    )
+    partitioner.dataset = create_vertical_dataset(["a", "b", "c", "d"])
+
+    with pytest.raises(IndexError, match="partition_id.*out of range"):
+        partitioner.load_partition(partition_id)
