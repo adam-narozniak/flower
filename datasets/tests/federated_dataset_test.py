@@ -44,12 +44,6 @@ mocked_by_partial_download_datasets = [
     "flwrlabs/fed-isic2019",
 ]
 
-mocked_natural_id_datasets = [
-    "flwrlabs/femnist",
-    "flwrlabs/ucf101",
-    "flwrlabs/ambient-acoustic-context",
-]
-
 _LOCAL_SCHEMA_CASES = [
     ("image_and_class_labels", "cifar100", "", 100),
     ("image_and_label", "svhn", "cropped_digits", 10),
@@ -517,18 +511,17 @@ class NaturalIdPartitionerIntegrationTest(unittest.TestCase):
     partition_by = ""
 
     def setUp(self) -> None:
-        """Download and patch subsets of selected Natural ID datasets."""
-        if self.dataset_name in mocked_natural_id_datasets:
-            mock_return_value = _load_mocked_dataset_dict_by_partial_download(
-                dataset_name=self.dataset_name,
-                split_names=["train"],
-                skip_take_lists=[[(0, 30), (1000, 30), (2000, 40)]],
-                subset_name=self.subset,
-            )
-            self.mock_load_dataset: Mock = self.enterContext(
-                patch("flwr_datasets.federated_dataset.datasets.load_dataset")
-            )
-            self.mock_load_dataset.return_value = mock_return_value
+        """Download and patch a subset of the Natural ID dataset."""
+        mock_return_value = _load_mocked_dataset_dict_by_partial_download(
+            dataset_name=self.dataset_name,
+            split_names=["train"],
+            skip_take_lists=[[(0, 30), (1000, 30), (2000, 40)]],
+            subset_name=self.subset,
+        )
+        self.mock_load_dataset: Mock = self.enterContext(
+            patch("flwr_datasets.federated_dataset.datasets.load_dataset")
+        )
+        self.mock_load_dataset.return_value = mock_return_value
 
     def test_loads_natural_id_partition(self) -> None:
         """Load one natural-ID partition while preserving its schema."""
