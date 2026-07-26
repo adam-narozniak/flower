@@ -18,9 +18,12 @@ import logging
 import os
 import subprocess
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 import pytest
@@ -29,22 +32,31 @@ from flwr_datasets.common import telemetry
 
 
 @pytest.fixture(autouse=True)
-def restore_telemetry_logger() -> Iterator[None]:
+def restore_telemetry_loggers() -> Iterator[None]:
     """Restore process-global logger configuration after every test."""
-    logger = logging.getLogger(telemetry.__name__)
-    original_handlers = list(logger.handlers)
-    original_level = logger.level
-    original_propagate = logger.propagate
+    loggers = [
+        logging.getLogger(telemetry.__name__),
+        logging.getLogger(f"{telemetry.__name__}.inspection"),
+    ]
+    original_state = {
+        logger: (list(logger.handlers), logger.level, logger.propagate)
+        for logger in loggers
+    }
 
     yield
 
-    for handler in list(logger.handlers):
-        if handler in original_handlers:
-            continue
-        logger.removeHandler(handler)
-        handler.close()
-    logger.setLevel(original_level)
-    logger.propagate = original_propagate
+    for logger, (
+        original_handlers,
+        original_level,
+        original_propagate,
+    ) in original_state.items():
+        for handler in list(logger.handlers):
+            if handler in original_handlers:
+                continue
+            logger.removeHandler(handler)
+            handler.close()
+        logger.setLevel(original_level)
+        logger.propagate = original_propagate
 
 
 def test_package_logger_has_library_safe_defaults() -> None:
@@ -97,11 +109,12 @@ def test_telemetry_uses_package_logger_hierarchy() -> None:
     assert telemetry.LOGGER.propagate
 
 
-def test_telemetry_record_reaches_application_handlers(
+def test_telemetry_inspection_does_not_reach_application_handlers(
     caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Let an application capture opted-in telemetry through the package hierarchy."""
+    """Keep forced payload inspection out of application logging sinks."""
     monkeypatch.setattr(
         telemetry,
         "state",
@@ -117,18 +130,23 @@ def test_telemetry_record_reaches_application_handlers(
     with caplog.at_level(logging.DEBUG, logger="flwr_datasets"):
         telemetry.create_event(telemetry.EventType.PING, None)
 
-    records = [record for record in caplog.records if record.name == telemetry.__name__]
-    assert len(records) == 1
-    assert records[0].levelno == logging.DEBUG
-    assert "POST" in records[0].getMessage()
-    assert '"event_type": "PING"' in records[0].getMessage()
+    assert not [
+        record
+        for record in caplog.records
+        if record.name.startswith(telemetry.__name__)
+    ]
+    inspection_lines = [
+        line for line in capsys.readouterr().err.splitlines() if " - POST - " in line
+    ]
+    assert len(inspection_lines) == 1
+    assert '"event_type": "PING"' in inspection_lines[0]
 
 
 def test_telemetry_emits_no_record_when_inspection_is_disabled(
-    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Avoid telemetry log records unless inspection is explicitly requested."""
+    """Avoid telemetry inspection output unless explicitly requested."""
     monkeypatch.setattr(
         telemetry,
         "state",
@@ -141,16 +159,13 @@ def test_telemetry_emits_no_record_when_inspection_is_disabled(
     monkeypatch.setattr(telemetry, "FLWR_TELEMETRY_ENABLED", "0")
     monkeypatch.setattr(telemetry, "FLWR_TELEMETRY_LOGGING", "0")
 
-    with caplog.at_level(logging.DEBUG, logger="flwr_datasets"):
-        telemetry.create_event(telemetry.EventType.PING, None)
+    telemetry.create_event(telemetry.EventType.PING, None)
 
-    assert not [
-        record for record in caplog.records if record.name == telemetry.__name__
-    ]
+    assert " - POST - " not in capsys.readouterr().err
 
 
 def test_telemetry_request_failure_is_debug_record(
-    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Report an optional-service failure without attaching a traceback."""
@@ -172,25 +187,70 @@ def test_telemetry_request_failure_is_debug_record(
     monkeypatch.setattr(telemetry, "FLWR_TELEMETRY_ENABLED", "1")
     monkeypatch.setattr(telemetry, "FLWR_TELEMETRY_LOGGING", "1")
 
-    with caplog.at_level(logging.DEBUG, logger="flwr_datasets"):
+    telemetry.create_event(telemetry.EventType.PING, None)
+
+    failure_lines = [
+        line
+        for line in capsys.readouterr().err.splitlines()
+        if "Telemetry request failed" in line
+    ]
+    assert len(failure_lines) == 1
+    assert "unavailable" in failure_lines[0]
+    assert "Traceback" not in failure_lines[0]
+
+
+def test_telemetry_handler_initialization_is_thread_safe(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Emit one line per event when inspection starts concurrently."""
+
+    class SlowStreamHandler(logging.StreamHandler):  # type: ignore[type-arg]
+        """Keep the handler-construction race open long enough to exercise it."""
+
+        def __init__(self) -> None:
+            time.sleep(0.05)
+            super().__init__()
+
+    monkeypatch.setattr(
+        telemetry,
+        "state",
+        {
+            "executor": None,
+            "source": "source-id",
+            "cluster": "cluster-id",
+        },
+    )
+    monkeypatch.setattr(telemetry, "FLWR_TELEMETRY_ENABLED", "0")
+    monkeypatch.setattr(telemetry, "FLWR_TELEMETRY_LOGGING", "1")
+    monkeypatch.setattr(logging, "StreamHandler", SlowStreamHandler)
+    start = threading.Barrier(3)
+
+    def create_ping_event() -> None:
+        start.wait()
         telemetry.create_event(telemetry.EventType.PING, None)
 
-    failure_records = [
-        record
-        for record in caplog.records
-        if record.name == telemetry.__name__
-        and "Telemetry request failed" in record.getMessage()
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(create_ping_event) for _ in range(2)]
+        start.wait()
+        for future in futures:
+            future.result()
+
+    telemetry.create_event(telemetry.EventType.PING, None)
+
+    inspection_lines = [
+        line for line in capsys.readouterr().err.splitlines() if " - POST - " in line
     ]
-    assert len(failure_records) == 1
-    assert "unavailable" in failure_records[0].getMessage()
-    assert failure_records[0].exc_info is None
+    assert len(inspection_lines) == 3
 
 
 def test_telemetry_console_inspection_is_reload_safe() -> None:
-    """Keep the documented stderr inspection output singular after a reload."""
+    """Keep inspection singular despite application logging and a reload."""
     script = "\n".join(
         [
             "import importlib",
+            "import logging",
+            "logging.basicConfig(level=logging.DEBUG)",
             "from flwr_datasets.common import telemetry",
             "telemetry.state['source'] = 'source-id'",
             "telemetry.state['cluster'] = 'cluster-id'",

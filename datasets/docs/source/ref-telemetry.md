@@ -49,7 +49,7 @@ If you think other metrics would be helpful for us to better guide our decisions
 
 ## How to inspect what is being reported
 
-We wanted to make it very easy for you to inspect what anonymous usage metrics are reported. You can view all the reported telemetry information by setting the environment variable `FLWR_TELEMETRY_LOGGING=1`. Logging is disabled by default. Telemetry records use the standard `flwr_datasets.common.telemetry` Python logger, so applications can also route or capture them through the `flwr_datasets` logger hierarchy.
+We wanted to make it very easy for you to inspect what anonymous usage metrics are reported. You can view all the reported telemetry information by setting the environment variable `FLWR_TELEMETRY_LOGGING=1`. Logging is disabled by default. Inspection output uses an isolated `flwr_datasets.common.telemetry.inspection` logger and is written to standard error. It does not propagate payloads into application logging handlers.
 
 You may use logging independently from `FLWR_TELEMETRY_ENABLED` so that you can inspect the telemetry feature without sending any metrics.
 
