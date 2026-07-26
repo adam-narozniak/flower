@@ -142,28 +142,13 @@ class Divider:
         """Resplit the dataset according to the configuration."""
         resplit_dataset = {}
         dataset_splits: list[str] = list(dataset.keys())
-        # Change the "single-split" config to look like "multiple-split" config
-        if self._config_type == "single-split":
-            # First, if the `divide_split` is None determine the split
-            if self._divide_split is None:
-                if len(dataset_splits) != 1:
-                    raise ValueError(
-                        "When giving the config that is single level and working with "
-                        "dataset with more than one split you need to specify the "
-                        "`divide_split` but current value is None."
-                    )
-                self._divide_split = dataset_splits[0]
-            self._multiple_splits_config = cast(
-                dict[str, dict[str, float]] | dict[str, dict[str, int]],
-                {self._divide_split: self._single_split_config},
-            )
-
-        self._check_size_values(dataset)
+        multiple_splits_config = self._get_multiple_splits_config(dataset_splits)
+        self._check_size_values(dataset, multiple_splits_config)
         # Continue with the resplitting process
         # Move the non-split splits if they exist
         if self._drop_remaining_splits is False:
             if len(dataset_splits) >= 2:
-                split_splits = set(self._multiple_splits_config.keys())
+                split_splits = set(multiple_splits_config.keys())
                 non_split_splits = list(set(dataset_splits) - split_splits)
                 for non_split_split in non_split_splits:
                     resplit_dataset[non_split_split] = dataset[non_split_split]
@@ -172,7 +157,7 @@ class Divider:
             pass
 
         # Split the splits
-        for split_from, new_splits_dict in self._multiple_splits_config.items():
+        for split_from, new_splits_dict in multiple_splits_config.items():
             start_index = 0
             end_index = 0
             split_data = dataset[split_from]
@@ -204,6 +189,27 @@ class Divider:
                 start_index = end_index
         return datasets.DatasetDict(resplit_dataset)
 
+    def _get_multiple_splits_config(
+        self, dataset_splits: list[str]
+    ) -> dict[str, dict[str, float]] | dict[str, dict[str, int]]:
+        """Represent the configured split selection without mutating instance state."""
+        if self._config_type == "multiple-splits":
+            return self._multiple_splits_config
+
+        divide_split = self._divide_split
+        if divide_split is None:
+            if len(dataset_splits) != 1:
+                raise ValueError(
+                    "When giving the config that is single level and working with "
+                    "dataset with more than one split you need to specify the "
+                    "`divide_split` but current value is None."
+                )
+            divide_split = dataset_splits[0]
+        return cast(
+            dict[str, dict[str, float]] | dict[str, dict[str, int]],
+            {divide_split: self._single_split_config},
+        )
+
     def _check_duplicate_splits_in_config(self) -> None:
         """Check if the new split names are duplicated in `divide_config`."""
         if self._config_type == "single-split":
@@ -234,9 +240,11 @@ class Divider:
         access to the dataset prior to that).
         """
         if self._config_type == "single-split":
+            # `resplit` infers the source only after validating the dataset split count.
+            if self._divide_split is None:
+                return
             new_splits = list(self._single_split_config.keys())
             all_splits = dataset_splits + new_splits
-            assert self._divide_split is not None
             all_splits.pop(all_splits.index(self._divide_split))
         elif self._config_type == "multiple-splits":
             new_splits = []
@@ -258,10 +266,12 @@ class Divider:
                 " the datasets. Please specify unique values for each new split."
             )
 
-    def _check_size_values(self, dataset: DatasetDict) -> None:
-        # It should be called after the `divide_config` is in the multiple-splits format
-        assert self._multiple_splits_config is not None
-        for split_from, new_split_dict in self._multiple_splits_config.items():
+    def _check_size_values(
+        self,
+        dataset: DatasetDict,
+        multiple_splits_config: dict[str, dict[str, float]] | dict[str, dict[str, int]],
+    ) -> None:
+        for split_from, new_split_dict in multiple_splits_config.items():
             if all(isinstance(x, float) for x in new_split_dict.values()):
                 if not all(0 < x <= 1 for x in new_split_dict.values()):
                     raise ValueError(
