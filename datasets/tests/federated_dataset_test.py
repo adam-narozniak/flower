@@ -537,13 +537,10 @@ class ShufflingResplittingOnArtificialDatasetTest(unittest.TestCase):
         self.assertEqual(expected_result, result)
 
 
-class PartitionersSpecificationForFederatedDatasets(unittest.TestCase):
-    """Test the specifications of partitioners for `FederatedDataset`."""
+class FederatedDatasetPartitionerContractTest(unittest.TestCase):
+    """Test how FederatedDataset configures and binds partitioners."""
 
-    dataset_name = "cifar10"
-    test_split = "test"
-
-    @patch("datasets.load_dataset")
+    @patch("flwr_datasets.federated_dataset.datasets.load_dataset")
     def test_reuses_binding_after_partitioner_replaces_working_dataset(
         self, mock_load_dataset: Mock
     ) -> None:
@@ -574,7 +571,7 @@ class PartitionersSpecificationForFederatedDatasets(unittest.TestCase):
         self.assertEqual(first_load["id"], second_load["id"])
         self.assertEqual(first_load["id"], restored_load["id"])
 
-    @patch("datasets.load_dataset")
+    @patch("flwr_datasets.federated_dataset.datasets.load_dataset")
     def test_binds_natural_id_partitioner(self, mock_load_dataset: Mock) -> None:
         """Bind a NaturalIdPartitioner to one FDS split."""
         dataset = Dataset.from_dict(
@@ -599,70 +596,42 @@ class PartitionersSpecificationForFederatedDatasets(unittest.TestCase):
             [{"a"}, {"b"}],
         )
 
-    def test_dict_of_partitioners_passes_partitioners(self) -> None:
-        """Test if partitioners are passed directly (no recreation)."""
-        num_train_partitions = 100
-        num_test_partitions = 100
-        partitioners: dict[str, Partitioner | int] = {
-            "train": IidPartitioner(num_partitions=num_train_partitions),
-            "test": IidPartitioner(num_partitions=num_test_partitions),
-        }
+    @patch("flwr_datasets.federated_dataset.datasets.load_dataset")
+    def test_exposes_supplied_and_integer_partitioners(
+        self, mock_load_dataset: Mock
+    ) -> None:
+        """Preserve supplied objects and expose the integer shorthand publicly."""
+        mock_load_dataset.return_value = _create_artificial_dataset_dict()
+        supplied_partitioner = IidPartitioner(num_partitions=2)
         fds = FederatedDataset(
-            dataset=self.dataset_name,
-            partitioners=partitioners,
+            dataset="does-not-matter",
+            partitioners={"train": supplied_partitioner, "test": 3},
+            shuffle=False,
         )
 
-        self.assertTrue(
-            all(fds._partitioners[key] == partitioners[key] for key in partitioners)
+        partitioners = fds.partitioners
+
+        self.assertEqual(set(partitioners), {"train", "test"})
+        self.assertIs(partitioners["train"], supplied_partitioner)
+        self.assertIsInstance(partitioners["test"], IidPartitioner)
+        self.assertEqual(partitioners["test"].num_partitions, 3)
+        self.assertIs(partitioners["train"].dataset, fds.load_split("train"))
+        self.assertIs(partitioners["test"].dataset, fds.load_split("test"))
+
+    @patch("flwr_datasets.federated_dataset.datasets.load_dataset")
+    def test_omitted_split_requires_exactly_one_partitioner(
+        self, mock_load_dataset: Mock
+    ) -> None:
+        """Require an explicit split when multiple partitioners are configured."""
+        mock_load_dataset.return_value = _create_artificial_dataset_dict()
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"train": 2, "test": 2},
+            shuffle=False,
         )
 
-    def test_dict_str_int_produces_correct_partitioners(self) -> None:
-        """Test if dict partitioners have the same keys."""
-        num_train_partitions = 100
-        num_test_partitions = 100
-        fds = FederatedDataset(
-            dataset=self.dataset_name,
-            partitioners={
-                "train": num_train_partitions,
-                "test": num_test_partitions,
-            },
-        )
-        self.assertTrue(
-            len(fds._partitioners) == 2
-            and "train" in fds._partitioners
-            and "test" in fds._partitioners
-        )
-
-    def test_mixed_type_partitioners_passes_instantiated_partitioners(self) -> None:
-        """Test if an instantiated partitioner is passed directly."""
-        num_train_partitions = 100
-        num_test_partitions = 100
-        partitioners: dict[str, Partitioner | int] = {
-            "train": IidPartitioner(num_partitions=num_train_partitions),
-            "test": num_test_partitions,
-        }
-        fds = FederatedDataset(
-            dataset=self.dataset_name,
-            partitioners=partitioners,
-        )
-        self.assertIs(fds._partitioners["train"], partitioners["train"])
-
-    def test_mixed_type_partitioners_creates_from_int(self) -> None:
-        """Test if an IidPartitioner partitioner is created."""
-        num_train_partitions = 100
-        num_test_partitions = 100
-        partitioners: dict[str, Partitioner | int] = {
-            "train": IidPartitioner(num_partitions=num_train_partitions),
-            "test": num_test_partitions,
-        }
-        fds = FederatedDataset(
-            dataset=self.dataset_name,
-            partitioners=partitioners,
-        )
-        self.assertTrue(
-            isinstance(fds._partitioners["test"], IidPartitioner)
-            and fds._partitioners["test"]._num_partitions == num_test_partitions
-        )
+        with self.assertRaisesRegex(ValueError, "Please set the `split` argument"):
+            fds.load_partition(0)
 
 
 @parameterized_class(
