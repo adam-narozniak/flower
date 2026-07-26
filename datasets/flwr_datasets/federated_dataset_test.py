@@ -408,8 +408,13 @@ class PartitionersSpecificationForFederatedDatasets(unittest.TestCase):
 
         first_load = fds.load_partition(0)
         second_load = fds.load_partition(0)
+        fds.partitioners["train"] = IidPartitioner(num_partitions=2)
+        _ = fds.load_partition(0)
+        fds.partitioners["train"] = partitioner
+        restored_load = fds.load_partition(0)
 
         self.assertEqual(first_load["id"], second_load["id"])
+        self.assertEqual(first_load["id"], restored_load["id"])
 
     def test_dict_of_partitioners_passes_partitioners(self) -> None:
         """Test if partitioners are passed directly (no recreation)."""
