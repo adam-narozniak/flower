@@ -76,7 +76,7 @@ class ShardPartitioner(Partitioner):  # pylint: disable=R0902
     keep_incomplete_shard : bool
         Whether to drop the last shard which might be incomplete (smaller than the
         others). If it is dropped each shard is equal size. (It does not mean that each
-        client gets equal number of shards, which only happens if
+        partition gets an equal number of shards, which only happens if
         `num_partitions` % `num_shards` = 0). This parameter has no effect if
         `num_shards_per_partitions` and `shard_size` are specified.
     shuffle: bool
@@ -295,15 +295,15 @@ class ShardPartitioner(Partitioner):  # pylint: disable=R0902
             : self._num_shards_used
         ]
         # Randomly assign shards to partition_id
-        nid_to_shard_indices = np.split(
+        partition_id_to_shard_indices = np.split(
             shard_indices_array, indices_on_which_to_split_shards
         )[:-1]
         partition_id_to_indices: dict[int, list[int]] = {
-            cid: [] for cid in range(self._num_partitions)
+            partition_id: [] for partition_id in range(self._num_partitions)
         }
         # Compute partition_id to sample indices based on the shard indices
         for partition_id in range(self._num_partitions):
-            for shard_idx in nid_to_shard_indices[partition_id]:
+            for shard_idx in partition_id_to_shard_indices[partition_id]:
                 start_id = int(shard_idx * self._shard_size)
                 end_id = min(int((shard_idx + 1) * self._shard_size), len(self.dataset))
                 partition_id_to_indices[partition_id].extend(

@@ -205,12 +205,12 @@ class InnerDirichletPartitioner(Partitioner):  # pylint: disable=R0902
         ]
         class_sizes = [len(idx_list[i]) for i in range(self._num_unique_classes)]
 
-        client_indices = [
-            np.zeros(self._partition_sizes[cid]).astype(np.int64)
-            for cid in range(self._num_partitions)
+        partition_indices = [
+            np.zeros(self._partition_sizes[partition_id]).astype(np.int64)
+            for partition_id in range(self._num_partitions)
         ]
 
-        # Node id to number of sample left for allocation for that partition id
+        # Partition ID to the number of samples left to allocate
         partition_id_to_left_to_allocate = dict(
             zip(range(self._num_partitions), self._partition_sizes, strict=False)
         )
@@ -219,7 +219,7 @@ class InnerDirichletPartitioner(Partitioner):  # pylint: disable=R0902
         while np.sum(list(partition_id_to_left_to_allocate.values())) != 0:
             # Choose a partition
             current_partition_id = self._rng.choice(not_full_partition_ids)
-            # If current partition is full resample a client
+            # If the current partition is full, resample a partition
             if partition_id_to_left_to_allocate[current_partition_id] == 0:
                 # When the partition is full, exclude it from the sampling list
                 not_full_partition_ids.pop(
@@ -227,7 +227,7 @@ class InnerDirichletPartitioner(Partitioner):  # pylint: disable=R0902
                 )
                 continue
             partition_id_to_left_to_allocate[current_partition_id] -= 1
-            # Access the label distribution of the chosen client
+            # Access the label distribution of the chosen partition
             current_probabilities = class_priors[current_partition_id]
             while True:
                 # curr_class = np.argmax(np.random.uniform() <= curr_prior)
@@ -248,14 +248,17 @@ class InnerDirichletPartitioner(Partitioner):  # pylint: disable=R0902
                 class_sizes[curr_class] -= 1
                 # Store sample index at the empty array cell
                 index = partition_id_to_left_to_allocate[current_partition_id]
-                client_indices[current_partition_id][index] = idx_list[curr_class][
+                partition_indices[current_partition_id][index] = idx_list[curr_class][
                     class_sizes[curr_class]
                 ]
                 break
 
         partition_id_to_indices = cast(
             dict[int, list[int]],
-            {cid: client_indices[cid].tolist() for cid in range(self._num_partitions)},
+            {
+                partition_id: partition_indices[partition_id].tolist()
+                for partition_id in range(self._num_partitions)
+            },
         )
         # Shuffle the indices if the shuffle is True.
         # Note that the samples from this partitioning do not necessarily require

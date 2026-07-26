@@ -118,7 +118,7 @@ class PathologicalPartitioner(Partitioner):
         # Utility attributes
         self._partition_id_to_indices: dict[int, list[int]] = {}
         self._partition_id_to_unique_labels: dict[int, list[Any]] = {
-            pid: [] for pid in range(self._num_partitions)
+            partition_id: [] for partition_id in range(self._num_partitions)
         }
         self._unique_labels: list[Any] = []
         # Count in how many partitions the label is used

@@ -141,22 +141,22 @@ class ContinuousPartitioner(
         dataset_partition : Dataset
             A single dataset partition.
         """
-        self._check_and_generate_partitions_if_needed()
+        self._determine_partition_id_to_indices_if_needed()
         return self.dataset.select(self._partition_id_to_indices[partition_id])
 
     @property
     def num_partitions(self) -> int:
         """Total number of partitions."""
-        self._check_and_generate_partitions_if_needed()
+        self._determine_partition_id_to_indices_if_needed()
         return self._num_partitions
 
     @property
     def partition_id_to_indices(self) -> dict[int, list[int]]:
         """Mapping from partition ID to dataset indices."""
-        self._check_and_generate_partitions_if_needed()
+        self._determine_partition_id_to_indices_if_needed()
         return self._partition_id_to_indices
 
-    def _check_and_generate_partitions_if_needed(self) -> None:
+    def _determine_partition_id_to_indices_if_needed(self) -> None:
         """Lazy evaluation of the partitioning logic."""
         if self._partition_id_to_indices_determined:
             return
@@ -206,10 +206,10 @@ class ContinuousPartitioner(
         sorted_indices = np.argsort(blended_values)
         partition_indices = np.array_split(sorted_indices, self._num_partitions)
 
-        for pid, indices in enumerate(partition_indices):
+        for partition_id, indices in enumerate(partition_indices):
             indices_list = indices.tolist()
             if self._shuffle:
                 self._rng.shuffle(indices_list)
-            self._partition_id_to_indices[pid] = indices_list
+            self._partition_id_to_indices[partition_id] = indices_list
 
         self._partition_id_to_indices_determined = True

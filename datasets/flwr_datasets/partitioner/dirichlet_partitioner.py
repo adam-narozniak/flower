@@ -217,9 +217,9 @@ class DirichletPartitioner(Partitioner):
         sampling_try = 0
         while True:
             # Prepare data structure to store indices assigned to partition ids
-            partition_id_to_indices: dict[int, list[int]] = {}
-            for nid in range(self._num_partitions):
-                partition_id_to_indices[nid] = []
+            partition_id_to_indices: dict[int, list[int]] = {
+                partition_id: [] for partition_id in range(self._num_partitions)
+            }
 
             # Iterated over all unique labels (they are not necessarily of type int)
             for k in self._unique_classes:
@@ -228,11 +228,10 @@ class DirichletPartitioner(Partitioner):
                 # Determine division (the fractions) of the data representing class k
                 # among the partitions
                 class_k_division_proportions = self._rng.dirichlet(self._alpha)
-                nid_to_proportion_of_k_samples = {}
-                for nid in range(self._num_partitions):
-                    nid_to_proportion_of_k_samples[nid] = class_k_division_proportions[
-                        nid
-                    ]
+                partition_id_to_proportion = {
+                    partition_id: class_k_division_proportions[partition_id]
+                    for partition_id in range(self._num_partitions)
+                }
                 # Balancing (not mentioned in the paper but implemented)
                 # Do not assign additional samples to the partition if it already has
                 # more than the average numbers of samples per partition. Note that it
@@ -240,21 +239,26 @@ class DirichletPartitioner(Partitioner):
                 # the reason for more sparse division that the alpha might suggest.
                 if self._self_balancing:
                     assert self._avg_num_of_samples_per_partition is not None
-                    for nid in nid_to_proportion_of_k_samples.copy():
+                    for partition_id in partition_id_to_proportion.copy():
                         if (
-                            len(partition_id_to_indices[nid])
+                            len(partition_id_to_indices[partition_id])
                             > self._avg_num_of_samples_per_partition
                         ):
-                            nid_to_proportion_of_k_samples[nid] = 0
+                            partition_id_to_proportion[partition_id] = 0
 
                     # Normalize the proportions such that they sum up to 1
-                    sum_proportions = sum(nid_to_proportion_of_k_samples.values())
-                    for nid, prop in nid_to_proportion_of_k_samples.copy().items():
-                        nid_to_proportion_of_k_samples[nid] = prop / sum_proportions
+                    sum_proportions = sum(partition_id_to_proportion.values())
+                    for (
+                        partition_id,
+                        proportion,
+                    ) in partition_id_to_proportion.copy().items():
+                        partition_id_to_proportion[partition_id] = (
+                            proportion / sum_proportions
+                        )
 
                 # Determine the split indices
                 cumsum_division_fractions = np.cumsum(
-                    list(nid_to_proportion_of_k_samples.values())
+                    list(partition_id_to_proportion.values())
                 )
                 cumsum_division_numbers = cumsum_division_fractions * len(
                     indices_representing_class_k
@@ -268,16 +272,16 @@ class DirichletPartitioner(Partitioner):
                 )
 
                 # Append new indices (coming from class k) to the existing indices
-                for nid, indices in partition_id_to_indices.items():
-                    indices.extend(split_indices[nid].tolist())
+                for partition_id, indices in partition_id_to_indices.items():
+                    indices.extend(split_indices[partition_id].tolist())
 
             # Determine if the indices assignment meets the min_partition_size
             # If it does not mean the requirement repeat the Dirichlet sampling process
             # Otherwise break the while loop
-            min_sample_size_on_client = min(
+            min_sample_size_on_partition = min(
                 len(indices) for indices in partition_id_to_indices.values()
             )
-            if min_sample_size_on_client >= self._min_partition_size:
+            if min_sample_size_on_partition >= self._min_partition_size:
                 break
             sample_sizes = [
                 len(indices) for indices in partition_id_to_indices.values()
