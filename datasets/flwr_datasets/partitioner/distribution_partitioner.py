@@ -203,10 +203,6 @@ class DistributionPartitioner(Partitioner):  # pylint: disable=R0902
         # The partitioning is done lazily - only when the first partition is
         # requested. Only the first call creates the indices assignments for all the
         # partition indices.
-        self._check_distribution_array_shape_if_needed()
-        self._check_num_unique_labels_per_partition_if_needed()
-        self._check_distribution_array_sum_if_needed()
-        self._check_num_partitions_correctness_if_needed()
         self._determine_partition_id_to_indices_if_needed()
         return self.dataset.select(self._partition_id_to_indices[partition_id])
 
@@ -219,6 +215,10 @@ class DistributionPartitioner(Partitioner):  # pylint: disable=R0902
         self,
     ) -> None:
         """Create an assignment of indices to the partition indices."""
+        self._check_distribution_array_shape_if_needed()
+        self._check_num_unique_labels_per_partition_if_needed()
+        self._check_distribution_array_sum_if_needed()
+        self._check_num_partitions_correctness_if_needed()
         if self._partition_id_to_indices_determined:
             return
 
