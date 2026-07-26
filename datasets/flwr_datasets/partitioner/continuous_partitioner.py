@@ -167,34 +167,40 @@ class ContinuousPartitioner(
             )
 
         # Extract property values
-        property_values = np.array(self.dataset[self._partition_by], dtype=np.float32)
+        property_values = np.array(self.dataset[self._partition_by], dtype=np.float64)
 
-        # Check for missing values (None or NaN)
-        if np.any(property_values is None) or np.isnan(property_values).any():
+        # Check for missing or infinite values
+        if not np.isfinite(property_values).all():
             raise ValueError(
-                f"The column '{self._partition_by}' contains None or NaN values, "
+                f"The column '{self._partition_by}' contains non-finite values, "
                 f"which are not supported by {self.__class__.__qualname__}. "
                 "Please clean or filter your dataset before partitioning."
             )
 
-        # Standardize
-        std = np.std(property_values)
-        if std < 1e-6 and self._strictness > 0:
-            raise ValueError(
-                f"Cannot standardize column '{self._partition_by}' "
-                f"because it has near-zero std (std={std}). "
-                "All values are nearly identical, which prevents meaningful non-IID partitioning. "
-                "To resolve this, choose a different partition property "
-                "or set strictness to 0 to enable IID partitioning."
+        if self._strictness == 0:
+            blended_values = self._rng.normal(loc=0, scale=1, size=len(property_values))
+        else:
+            # Standardize
+            scale = np.max(np.abs(property_values))
+            scaled_values = property_values if scale == 0 else property_values / scale
+            scaled_std = np.std(scaled_values)
+            std = scaled_std * scale
+            if std < 1e-6:
+                raise ValueError(
+                    f"Cannot standardize column '{self._partition_by}' "
+                    f"because it has near-zero std (std={std}). "
+                    "All values are nearly identical, which prevents meaningful "
+                    "non-IID partitioning. To resolve this, choose a different "
+                    "partition property or set strictness to 0 to enable IID "
+                    "partitioning."
+                )
+            standardized_values = (scaled_values - np.mean(scaled_values)) / scaled_std
+
+            # Blend noise
+            noise = self._rng.normal(loc=0, scale=1, size=len(standardized_values))
+            blended_values = (
+                self._strictness * standardized_values + (1 - self._strictness) * noise
             )
-
-        standardized_values = (property_values - np.mean(property_values)) / std
-
-        # Blend noise
-        noise = self._rng.normal(loc=0, scale=1, size=len(standardized_values))
-        blended_values = (
-            self._strictness * standardized_values + (1 - self._strictness) * noise
-        )
 
         # Sort and partition
         sorted_indices = np.argsort(blended_values)

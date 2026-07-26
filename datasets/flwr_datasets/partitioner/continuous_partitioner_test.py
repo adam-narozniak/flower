@@ -117,6 +117,28 @@ class TestContinuousPartitionerSuccess(unittest.TestCase):
             part_hist, _ = np.histogram(part_values, bins=bin_edges, density=True)
             np.testing.assert_allclose(part_hist, global_hist, rtol=0.2, atol=0.05)
 
+    def test_strictness_zero_ignores_constant_property_values(self) -> None:
+        """Make zero-strictness assignments independent of property values."""
+
+        def partition_indices(scores: list[float]) -> dict[int, list[int]]:
+            partitioner = ContinuousPartitioner(
+                num_partitions=4,
+                partition_by="score",
+                strictness=0.0,
+                shuffle=False,
+                seed=42,
+            )
+            partitioner.dataset = Dataset.from_dict({"score": scores})
+            return partitioner.partition_id_to_indices
+
+        expected_indices = partition_indices([float(index) for index in range(20)])
+        for constant_value in (1.0, 3.14, 3e38):
+            with self.subTest(constant_value=constant_value):
+                self.assertEqual(
+                    partition_indices([constant_value] * 20),
+                    expected_indices,
+                )
+
     def test_partitions_are_disjoint(self) -> None:
         """Ensure no sample index is shared across partitions."""
         _, partitioner = _dummy_setup(5, 0.8, 50)
@@ -137,23 +159,6 @@ class TestContinuousPartitionerSuccess(unittest.TestCase):
             indices = partitioner.partition_id_to_indices[pid]
             values.extend(partitioner.dataset["score"][i] for i in indices)
         self.assertEqual(values, sorted(values))
-
-    def test_zero_stddev_allowed_when_strictness_zero(self) -> None:
-        """Allow partitioning with zero stddev when strictness=0 (IID case)."""
-        data = {
-            "score": [3.14] * 20,  # Constant value
-            "features": list(range(20)),
-        }
-        dataset = Dataset.from_dict(data)
-        partitioner = ContinuousPartitioner(
-            num_partitions=4, partition_by="score", strictness=0.0, seed=42
-        )
-        partitioner.dataset = dataset
-
-        partitions = [partitioner.load_partition(i) for i in range(4)]
-
-        total_rows = sum(len(part) for part in partitions)
-        self.assertEqual(total_rows, 20)
 
 
 class TestContinuousPartitionerFailure(unittest.TestCase):
@@ -182,17 +187,23 @@ class TestContinuousPartitionerFailure(unittest.TestCase):
         with self.assertRaises(ValueError):
             _ = partitioner.load_partition(0)
 
-    def test_nan_value_in_column_raises(self) -> None:
-        """Raise ValueError when partition_by column contains NaN or None."""
-        data = {
-            "score": [1.0, 2.0, None, 4.0, 5.0],
-            "features": [0, 1, 2, 3, 4],
-        }
-        dataset = Dataset.from_dict(data)
-        partitioner = ContinuousPartitioner(2, partition_by="score", strictness=0.5)
-        partitioner.dataset = dataset
-        with self.assertRaises(ValueError):
-            _ = partitioner.load_partition(0)
+    def test_non_finite_value_in_column_raises(self) -> None:
+        """Raise ValueError for non-finite values at every strictness."""
+        for invalid_value in (None, float("nan"), float("inf"), float("-inf")):
+            for strictness in (0.0, 0.5):
+                with self.subTest(invalid_value=invalid_value, strictness=strictness):
+                    dataset = Dataset.from_dict(
+                        {"score": [1.0, invalid_value, 3.0, 4.0]}
+                    )
+                    partitioner = ContinuousPartitioner(
+                        2,
+                        partition_by="score",
+                        strictness=strictness,
+                    )
+                    partitioner.dataset = dataset
+
+                    with self.assertRaisesRegex(ValueError, "non-finite"):
+                        _ = partitioner.load_partition(0)
 
     def test_zero_stddev_raises(self) -> None:
         """Raise ValueError when all partition_by values are constant."""
@@ -203,6 +214,20 @@ class TestContinuousPartitionerFailure(unittest.TestCase):
         dataset = Dataset.from_dict(data)
         partitioner = ContinuousPartitioner(3, partition_by="score", strictness=1.0)
         partitioner.dataset = dataset
+        with self.assertRaises(ValueError):
+            _ = partitioner.load_partition(0)
+
+    def test_large_constant_values_raise_with_positive_strictness(self) -> None:
+        """Reject large constant values that overflow float32 variance."""
+        dataset = Dataset.from_dict({"score": [1e20] * 100})
+        partitioner = ContinuousPartitioner(
+            num_partitions=4,
+            partition_by="score",
+            strictness=0.5,
+            seed=42,
+        )
+        partitioner.dataset = dataset
+
         with self.assertRaises(ValueError):
             _ = partitioner.load_partition(0)
 
