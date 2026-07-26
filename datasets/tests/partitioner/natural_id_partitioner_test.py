@@ -43,17 +43,23 @@ def test_partitions_match_sorted_natural_ids_and_preserve_rows() -> None:
     """Map sorted natural IDs to partitions and preserve columns and rows."""
     partitioner = _create_partitioner(["b", "a", "c", "b", "a", "c", "b"])
 
+    first_partition = partitioner.load_partition(0)
     assert partitioner.num_partitions == 3
     assert partitioner.partition_id_to_natural_id == {0: "a", 1: "b", 2: "c"}
 
-    assigned_rows: list[int] = []
     for partition_id, natural_id in partitioner.partition_id_to_natural_id.items():
-        partition = partitioner.load_partition(partition_id)
+        partition = (
+            first_partition
+            if partition_id == 0
+            else partitioner.load_partition(partition_id)
+        )
+        expected_rows = [
+            row for row in partitioner.dataset if row["natural_id"] == natural_id
+        ]
+
         assert set(partition["natural_id"]) == {natural_id}
         assert partition.column_names == ["feature", "label", "natural_id"]
-        assigned_rows.extend(partition["feature"])
-
-    assert sorted(assigned_rows) == list(range(7))
+        assert list(partition) == expected_rows
 
 
 def test_mapping_is_independent_of_row_order() -> None:
