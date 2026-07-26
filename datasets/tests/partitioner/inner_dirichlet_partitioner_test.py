@@ -204,6 +204,28 @@ def test_seed_reproduces_and_changes_loaded_membership() -> None:
     assert _partition_row_ids(different_seed) != first_row_ids
 
 
+def test_load_first_and_num_partitions_first_are_equivalent() -> None:
+    """Keep seeded preparation independent of the first public operation."""
+    dataset = _create_dataset()
+    load_first = _create_partitioner(
+        dataset,
+        partition_sizes=[30, 30, 30],
+        alpha=0.5,
+        seed=123,
+    )
+    metadata_first = _create_partitioner(
+        dataset,
+        partition_sizes=[30, 30, 30],
+        alpha=0.5,
+        seed=123,
+    )
+
+    _ = load_first.load_partition(0)
+    assert metadata_first.num_partitions == 3
+
+    assert _partition_row_ids(load_first) == _partition_row_ids(metadata_first)
+
+
 def test_lower_alpha_produces_more_label_concentration() -> None:
     """Make a low concentration parameter create stronger label skew."""
     num_rows = 1_200
@@ -248,6 +270,19 @@ def test_undersubscribed_sizes_warn_and_select_a_subset() -> None:
     assert len(assigned_row_ids) == 9
     assert len(set(assigned_row_ids)) == 9
     assert set(assigned_row_ids) < set(range(dataset.num_rows))
+
+
+def test_num_partitions_repeats_undersubscribed_size_warning() -> None:
+    """Retain the current warning timing on repeated metadata access."""
+    partitioner = _create_partitioner(
+        _create_dataset(num_rows=12),
+        partition_sizes=[2, 3, 4],
+    )
+
+    with pytest.warns(UserWarning, match="does not sum to the whole dataset size"):
+        assert partitioner.num_partitions == 3
+    with pytest.warns(UserWarning, match="does not sum to the whole dataset size"):
+        assert partitioner.num_partitions == 3
 
 
 @pytest.mark.parametrize("partition_id", [-1, 3])
