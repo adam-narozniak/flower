@@ -241,6 +241,20 @@ class VerticalSizePartitioner(Partitioner):
             if not all(isinstance(column, str) for column in parameter_list):
                 raise ValueError(f"All entries in {parameter_name} must be strings.")
 
+        drop_columns = set(self._drop_columns)
+        shared_columns = set(self._shared_columns)
+        active_party_columns = set(self._active_party_columns)
+        overlapping_columns = (
+            (drop_columns & shared_columns)
+            | (drop_columns & active_party_columns)
+            | (shared_columns & active_party_columns)
+        )
+        if overlapping_columns:
+            raise ValueError(
+                "`drop_columns`, `shared_columns`, and `active_party_columns` must not "
+                f"overlap. Found {sorted(overlapping_columns)}."
+            )
+
         valid_modes = {
             "add_to_first",
             "add_to_last",
