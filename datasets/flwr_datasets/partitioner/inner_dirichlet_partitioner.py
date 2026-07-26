@@ -204,7 +204,10 @@ class InnerDirichletPartitioner(Partitioner):  # pylint: disable=R0902
         targets = np.asarray(self.dataset[self._partition_by])
         # List representing indices of each class
         assert self._num_unique_classes is not None
-        idx_list = [np.where(targets == i)[0] for i in range(self._num_unique_classes)]
+        assert self._unique_classes is not None
+        idx_list = [
+            np.where(targets == class_value)[0] for class_value in self._unique_classes
+        ]
         class_sizes = [len(idx_list[i]) for i in range(self._num_unique_classes)]
 
         client_indices = [
@@ -293,7 +296,7 @@ class InnerDirichletPartitioner(Partitioner):  # pylint: disable=R0902
             raise ValueError("The number of partitions needs to be greater than zero.")
 
     def _determine_num_unique_classes_if_needed(self) -> None:
-        self._unique_classes = self.dataset.unique(self._partition_by)
+        self._unique_classes = sorted(self.dataset.unique(self._partition_by))
         assert self._unique_classes is not None
         self._num_unique_classes = len(self._unique_classes)
 
