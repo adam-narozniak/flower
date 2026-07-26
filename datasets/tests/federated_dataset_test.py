@@ -38,8 +38,6 @@ from tests.mock_utils import (
     _load_mocked_dataset_dict_by_partial_download,
 )
 
-mocked_datasets = ["cifar100", "svhn", "sentiment140", "speech_commands"]
-
 mocked_by_partial_download_datasets = [
     "flwrlabs/pacs",
     "flwrlabs/cinic10",
@@ -57,16 +55,13 @@ mocked_natural_id_datasets = [
     "flwrlabs/ambient-acoustic-context",
 ]
 
-_LOCAL_DATASET_CASES: list[tuple[str, str | None, str]] = [
-    # Image
-    ("cifar100", "test", ""),
-    # Note: there's also the extra split and full_numbers subset
-    ("svhn", "test", "cropped_digits"),
-    # Text
-    ("sentiment140", "test", ""),  # aka twitter
-    # Audio
-    ("speech_commands", "test", "v0.01"),
+_LOCAL_SCHEMA_CASES = [
+    ("image_and_class_labels", "cifar100", "", 100),
+    ("image_and_label", "svhn", "cropped_digits", 10),
+    ("text_and_nullable_values", "sentiment140", "", 30),
+    ("nested_audio_and_class_label", "speech_commands", "v0.01", 10),
 ]
+
 
 _EXTERNAL_DATASET_CASES: list[tuple[str, str | None, str]] = [
     # Downloaded image datasets
@@ -89,40 +84,203 @@ _EXTERNAL_DATASET_CASES: list[tuple[str, str | None, str]] = [
     ("flwrlabs/fed-isic2019", "test", ""),
 ]
 
-_DATASET_CASES: list[tuple[str, str | None, str, object]] = [
-    (*dataset_case, []) for dataset_case in _LOCAL_DATASET_CASES
-] + [(*dataset_case, pytest.mark.external) for dataset_case in _EXTERNAL_DATASET_CASES]
+
+def _create_artificial_dataset_dict() -> DatasetDict:
+    """Create a small two-split dataset with identifiable rows."""
+    train = Dataset.from_dict(
+        {
+            "id": list(range(10)),
+            "source": ["train"] * 10,
+        }
+    )
+    test = Dataset.from_dict(
+        {
+            "id": list(range(100, 105)),
+            "source": ["test"] * 5,
+        }
+    )
+    return DatasetDict({"train": train, "test": test})
+
+
+class FederatedDatasetLocalContractTest(unittest.TestCase):
+    """Test FederatedDataset behavior with a small in-memory dataset."""
+
+    def setUp(self) -> None:
+        """Patch dataset loading with a fresh fixture for every test."""
+        self.dataset = _create_artificial_dataset_dict()
+        self.mock_load_dataset: Mock = self.enterContext(
+            patch("flwr_datasets.federated_dataset.datasets.load_dataset")
+        )
+        self.mock_load_dataset.return_value = self.dataset
+
+    def test_integer_partitioner_partitions_rows_exactly_once(self) -> None:
+        """Bind the integer shorthand and return every row exactly once."""
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"train": 3},
+            shuffle=False,
+        )
+
+        partitions = [fds.load_partition(partition_id) for partition_id in range(3)]
+        assigned_ids = [
+            row_id for partition in partitions for row_id in list(partition["id"])
+        ]
+        partitioner = fds.partitioners["train"]
+
+        self.assertIsInstance(partitioner, IidPartitioner)
+        self.assertEqual(partitioner.num_partitions, 3)
+        self.assertEqual(sorted(len(partition) for partition in partitions), [3, 3, 4])
+        self.assertEqual(sorted(assigned_ids), list(self.dataset["train"]["id"]))
+
+    @parameterized.expand(  # type: ignore
+        _LOCAL_SCHEMA_CASES,
+    )
+    def test_partition_preserves_hugging_face_schema(
+        self,
+        _: str,
+        dataset_name: str,
+        subset: str,
+        num_rows: int,
+    ) -> None:
+        """Preserve encoded and nested Hugging Face features in a partition."""
+        dataset = _load_mocked_dataset(
+            dataset_name=dataset_name,
+            num_rows=[num_rows],
+            split_names=["train"],
+            subset=subset,
+        )
+        self.mock_load_dataset.return_value = dataset
+        fds = FederatedDataset(
+            dataset=dataset_name,
+            subset=subset or None,
+            partitioners={"train": 2},
+            shuffle=False,
+        )
+
+        partition = fds.load_partition(0)
+
+        self.assertGreater(len(partition), 0)
+        self.assertEqual(partition.column_names, dataset["train"].column_names)
+        self.assertEqual(partition.features, dataset["train"].features)
+
+    def test_load_split_returns_requested_content(self) -> None:
+        """Return the requested split without substituting another split."""
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"train": 2},
+            shuffle=False,
+        )
+
+        loaded_test = fds.load_split("test")
+
+        self.assertEqual(list(loaded_test["id"]), list(self.dataset["test"]["id"]))
+
+    def test_routes_each_split_to_its_partitioner(self) -> None:
+        """Use the partitioner associated with the requested split."""
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"train": 2, "test": 2},
+            shuffle=False,
+        )
+
+        train_partition = fds.load_partition(0, "train")
+        test_partition = fds.load_partition(0, "test")
+
+        self.assertEqual(set(train_partition["source"]), {"train"})
+        self.assertEqual(set(test_partition["source"]), {"test"})
+
+    def test_omitted_split_matches_explicit_split(self) -> None:
+        """Infer the split when exactly one partitioner is configured."""
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"train": 2},
+            shuffle=False,
+        )
+
+        inferred = fds.load_partition(0)
+        explicit = fds.load_partition(0, "train")
+
+        self.assertEqual(inferred.to_dict(), explicit.to_dict())
+
+    def test_mapping_preprocessor_is_applied_before_partitioning(self) -> None:
+        """Expose and partition the split created by the mapping shorthand."""
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"full": 3},
+            preprocessor={"full": ("train", "test")},
+            shuffle=False,
+        )
+
+        full = fds.load_split("full")
+        partitions = [
+            fds.load_partition(partition_id, "full") for partition_id in range(3)
+        ]
+        assigned_ids = [
+            row_id for partition in partitions for row_id in list(partition["id"])
+        ]
+
+        self.assertEqual(
+            list(full["id"]),
+            list(self.dataset["train"]["id"]) + list(self.dataset["test"]["id"]),
+        )
+        self.assertEqual(sorted(assigned_ids), sorted(full["id"]))
+
+    def test_callable_preprocessor_result_is_exposed(self) -> None:
+        """Expose the DatasetDict returned by a callable preprocessor."""
+
+        def select_evaluation_rows(dataset: DatasetDict) -> DatasetDict:
+            return DatasetDict({"evaluation": dataset["test"].select([1, 3])})
+
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"evaluation": 2},
+            preprocessor=select_evaluation_rows,
+            shuffle=False,
+        )
+
+        evaluation = fds.load_split("evaluation")
+
+        self.assertEqual(list(evaluation["id"]), [101, 103])
+
+    def test_loading_is_lazy_and_forwards_dataset_arguments_once(self) -> None:
+        """Load lazily, forward arguments exactly, and reuse the prepared dataset."""
+        fds = FederatedDataset(
+            dataset="repo/name",
+            subset="variant",
+            partitioners={"train": 2},
+            shuffle=False,
+            num_proc=2,
+        )
+        self.mock_load_dataset.assert_not_called()
+
+        _ = fds.load_split("train")
+        _ = fds.load_split("test")
+
+        self.mock_load_dataset.assert_called_once_with(
+            path="repo/name",
+            name="variant",
+            num_proc=2,
+        )
 
 
 @parameterized_class(
-    ("dataset_name", "test_split", "subset", "pytestmark"),
-    _DATASET_CASES,
+    ("dataset_name", "test_split", "subset"),
+    _EXTERNAL_DATASET_CASES,
 )
-class FederatedDatasetBehaviorTest(unittest.TestCase):
-    """Test Real/Mocked Datasets used in FederatedDatasets.
+class ExternalDatasetCompatibilityTest(unittest.TestCase):
+    """Test FDS behavior against live or partially downloaded datasets.
 
-    The setUp method mocks the dataset download via datasets.load_dataset if it is in
-    the `mocked_datasets` list.
+    Partial downloads reduce the size of selected large external datasets.
     """
 
+    pytestmark = pytest.mark.external
     dataset_name = ""
     test_split: str | None = ""
     subset = ""
 
     def setUp(self) -> None:
-        """Mock the dataset download prior to each method if needed.
-
-        If the `dataset_name` is in the `mocked_datasets` list, then the dataset
-        download is mocked.
-        """
-        if self.dataset_name in mocked_datasets:
-            assert self.test_split is not None
-            self.patcher = patch("datasets.load_dataset")
-            self.mock_load_dataset = self.patcher.start()
-            self.mock_load_dataset.return_value = _load_mocked_dataset(
-                self.dataset_name, [200, 100], ["train", self.test_split], self.subset
-            )
-        elif self.dataset_name in mocked_by_partial_download_datasets:
+        """Download and patch subsets of selected large external datasets."""
+        if self.dataset_name in mocked_by_partial_download_datasets:
             split_names = ["train"]
             skip_take_lists = [[(0, 30), (1000, 30), (2000, 40)]]
             # If the dataset has split test update the mocking to include it
@@ -135,17 +293,10 @@ class FederatedDatasetBehaviorTest(unittest.TestCase):
                 skip_take_lists=skip_take_lists,
                 subset_name=None if self.subset == "" else self.subset,
             )
-            self.patcher = patch("datasets.load_dataset")
-            self.mock_load_dataset = self.patcher.start()
+            self.mock_load_dataset: Mock = self.enterContext(
+                patch("flwr_datasets.federated_dataset.datasets.load_dataset")
+            )
             self.mock_load_dataset.return_value = mock_return_value
-
-    def tearDown(self) -> None:
-        """Clean up after the dataset mocking."""
-        if (
-            self.dataset_name in mocked_datasets
-            or self.dataset_name in mocked_by_partial_download_datasets
-        ):
-            patch.stopall()
 
     @parameterized.expand(  # type: ignore
         [
@@ -532,11 +683,7 @@ class NaturalIdPartitionerIntegrationTest(unittest.TestCase):
     partition_by = ""
 
     def setUp(self) -> None:
-        """Mock the dataset download prior to each method if needed.
-
-        If the `dataset_name` is in the `mocked_datasets` list, then the dataset
-        download is mocked.
-        """
+        """Download and patch subsets of selected Natural ID datasets."""
         if self.dataset_name in mocked_natural_id_datasets:
             mock_return_value = _load_mocked_dataset_dict_by_partial_download(
                 dataset_name=self.dataset_name,
@@ -607,38 +754,47 @@ class IncorrectUsageFederatedDatasets(unittest.TestCase):
         ):
             fds.load_partition(0)
 
-    @pytest.mark.external
-    def test_no_partitioner_for_split(self) -> None:
-        """Test using load_partition with missing partitioner."""
-        dataset_fds = FederatedDataset(dataset="mnist", partitioners={"train": 100})
+    @patch("flwr_datasets.federated_dataset.datasets.load_dataset")
+    def test_no_partitioner_for_split(self, mock_load_dataset: Mock) -> None:
+        """Reject a present split that has no partitioner."""
+        mock_load_dataset.return_value = _create_artificial_dataset_dict()
+        dataset_fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"train": 2},
+            shuffle=False,
+        )
 
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="does not have a partitioner"):
             dataset_fds.load_partition(0, "test")
 
-    @pytest.mark.external
-    def test_no_split_in_the_dataset(self) -> None:
-        """Test using load_partition with non-existent split name."""
+    @patch("flwr_datasets.federated_dataset.datasets.load_dataset")
+    def test_no_split_in_the_dataset(self, mock_load_dataset: Mock) -> None:
+        """Reject a partitioner configured for an absent split."""
+        mock_load_dataset.return_value = _create_artificial_dataset_dict()
         dataset_fds = FederatedDataset(
-            dataset="mnist", partitioners={"non-existent-split": 100}
+            dataset="does-not-matter",
+            partitioners={"non-existent-split": 2},
+            shuffle=False,
         )
 
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="is not present"):
             dataset_fds.load_partition(0, "non-existent-split")
 
-    @pytest.mark.external
-    def test_cannot_use_the_old_split_names(self) -> None:
-        """Test if the initial split names can not be used."""
-        datasets.load_dataset("mnist")
+    @patch("flwr_datasets.federated_dataset.datasets.load_dataset")
+    def test_cannot_use_the_old_split_names(self, mock_load_dataset: Mock) -> None:
+        """Reject an original split name after preprocessing replaces it."""
+        mock_load_dataset.return_value = _create_artificial_dataset_dict()
         fds = FederatedDataset(
-            dataset="mnist",
-            partitioners={"train": 100},
+            dataset="does-not-matter",
+            partitioners={"full": 2},
             preprocessor={"full": ("train", "test")},
+            shuffle=False,
         )
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "is not present"):
             fds.load_partition(0, "train")
 
-    @pytest.mark.external
-    def test_use_load_dataset_kwargs(self) -> None:
+    @patch("flwr_datasets.federated_dataset.datasets.load_dataset")
+    def test_use_load_dataset_kwargs(self, mock_load_dataset: Mock) -> None:
         """Test if the FederatedDataset raises with incorrect load_dataset_kwargs.
 
         The FederatedDataset should throw an error when the load_dataset_kwargs make the
@@ -646,14 +802,20 @@ class IncorrectUsageFederatedDatasets(unittest.TestCase):
 
         Use split which makes the load_dataset return a Dataset.
         """
+        mock_load_dataset.return_value = _create_artificial_dataset_dict()["train"]
         fds = FederatedDataset(
-            dataset="mnist",
+            dataset="does-not-matter",
             shuffle=False,
-            partitioners={"train": 10},
+            partitioners={"train": 2},
             split="train",
         )
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "return type is currently"):
             _ = fds.load_partition(0)
+        mock_load_dataset.assert_called_once_with(
+            path="does-not-matter",
+            name=None,
+            split="train",
+        )
 
     def test_incorrect_two_partitioners(self) -> None:
         """Test if the method raises ValueError with incorrect partitioners."""
