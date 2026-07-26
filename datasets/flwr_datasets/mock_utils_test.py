@@ -333,9 +333,13 @@ def _mock_speach_commands(num_rows: int) -> Dataset:
     speaker_id = _make_num_rows_none(speaker_id, 10)
     features = Features(
         {
-            "audio": datasets.Audio(
-                sampling_rate=sampling_rate, num_channels=1, decode=True
-            ),
+            # These generic FDS tests do not decode audio. Keep the raw structure so
+            # creating the fixture does not require the optional torchcodec package.
+            "audio": {
+                "array": datasets.List(Value(dtype="float64")),
+                "path": Value(dtype="string"),
+                "sampling_rate": Value(dtype="int32"),
+            },
             "is_unknown": Value(dtype="bool"),
             "speaker_id": Value(dtype="string"),
             "utterance_id": Value(dtype="int8"),
