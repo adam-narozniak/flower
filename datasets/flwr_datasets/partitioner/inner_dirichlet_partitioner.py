@@ -296,7 +296,7 @@ class InnerDirichletPartitioner(Partitioner):  # pylint: disable=R0902
             raise ValueError("The number of partitions needs to be greater than zero.")
 
     def _determine_num_unique_classes_if_needed(self) -> None:
-        self._unique_classes = self.dataset.unique(self._partition_by)
+        self._unique_classes = sorted(self.dataset.unique(self._partition_by))
         assert self._unique_classes is not None
         self._num_unique_classes = len(self._unique_classes)
 

@@ -47,6 +47,35 @@ def _dummy_setup(
 class TestInnerDirichletPartitionerSuccess(unittest.TestCase):
     """Test InnerDirichletPartitioner used with no exceptions."""
 
+    def test_class_assignment_is_independent_of_label_encounter_order(self) -> None:
+        """Keep asymmetric alpha mapped to a stable class order."""
+
+        def partition_label_counts(labels: list[int]) -> list[list[int]]:
+            dataset = Dataset.from_dict(
+                {"labels": labels, "features": list(range(len(labels)))}
+            )
+            partitioner = InnerDirichletPartitioner(
+                partition_sizes=[30, 30, 30],
+                alpha=[0.1, 1.0, 10.0],
+                partition_by="labels",
+                shuffle=False,
+                seed=42,
+            )
+            partitioner.dataset = dataset
+
+            counts = []
+            for partition_id in range(partitioner.num_partitions):
+                partition_labels = list(
+                    partitioner.load_partition(partition_id)["labels"]
+                )
+                counts.append([partition_labels.count(label) for label in (0, 1, 2)])
+            return counts
+
+        self.assertEqual(
+            partition_label_counts([0, 1, 2] * 30),
+            partition_label_counts([2, 0, 1] * 30),
+        )
+
     def test_partitions_non_zero_based_and_string_labels(self) -> None:
         """Partition datasets whose labels are not zero-based class indices."""
         label_columns: list[list[int] | list[str]] = [
