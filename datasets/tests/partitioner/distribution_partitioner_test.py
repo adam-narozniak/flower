@@ -12,171 +12,356 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-"""Test cases for DistributionPartitioner."""
+"""Tests for DistributionPartitioner."""
 
+# Test factory mirrors the configurable public constructor.
+# pylint: disable=too-many-arguments
 
-import unittest
 from collections import Counter
-from typing import Any
 
 import numpy as np
-from parameterized import parameterized_class
+import pytest
 
 from datasets import Dataset
 from flwr_datasets.common.typing import NDArrayFloat, NDArrayInt
-from flwr_datasets.partitioner.distribution_partitioner import DistributionPartitioner
+from flwr_datasets.partitioner import DistributionPartitioner
+
+Label = int | str
+Distribution = NDArrayInt | NDArrayFloat
 
 
-def _dummy_dataset_setup(
-    num_samples: int, partition_by: str, num_unique_classes: int
+def _create_dataset(
+    label_counts: list[int],
+    *,
+    label_values: list[Label] | None = None,
 ) -> Dataset:
-    """Create a dummy dataset for testing."""
-    data = {
-        partition_by: np.tile(
-            np.arange(num_unique_classes), num_samples // num_unique_classes + 1
-        )[:num_samples],
-        "features": np.random.randn(num_samples),
-    }
-    return Dataset.from_dict(data)
-
-
-def _dummy_distribution_setup(
-    num_partitions: int,
-    num_unique_labels_per_partition: int,
-    num_unique_labels: int,
-    random_mode: bool = False,
-) -> NDArrayFloat | NDArrayInt:
-    """Create a dummy distribution for testing."""
-    num_columns = num_unique_labels_per_partition * num_partitions / num_unique_labels
-    if random_mode:
-        rng = np.random.default_rng(2024)
-        return rng.integers(1, 10, size=(num_unique_labels, int(num_columns)))
-    return np.tile(np.arange(num_columns) + 1.0, (num_unique_labels, 1))
-
-
-# pylint: disable=R0913
-def _get_partitioner(  # pylint: disable=R0917
-    num_partitions: int,
-    num_unique_labels_per_partition: int,
-    num_samples: int,
-    num_unique_labels: int,
-    preassigned_num_samples_per_label: int,
-    rescale_mode: bool = True,
-) -> tuple[DistributionPartitioner, dict[int, Dataset]]:
-    """Create DistributionPartitioner instance."""
-    dataset = _dummy_dataset_setup(
-        num_samples,
-        "labels",
-        num_unique_labels,
+    """Create deterministic, identifiable rows with chosen label counts."""
+    if label_values is None:
+        label_values = list(range(len(label_counts)))
+    labels = [
+        label
+        for label, count in zip(label_values, label_counts, strict=True)
+        for _ in range(count)
+    ]
+    return Dataset.from_dict(
+        {
+            "label": labels,
+            "row_id": list(range(len(labels))),
+        }
     )
-    distribution = _dummy_distribution_setup(
-        num_partitions,
-        num_unique_labels_per_partition,
-        num_unique_labels,
-    )
+
+
+def _create_partitioner(
+    dataset: Dataset,
+    *,
+    distribution: Distribution,
+    num_partitions: int = 4,
+    num_unique_labels_per_partition: int = 2,
+    preassigned_num_samples_per_label: int = 0,
+    rescale: bool = False,
+    shuffle: bool = False,
+    seed: int | None = 42,
+) -> DistributionPartitioner:
+    """Create a partitioner bound to a dataset."""
     partitioner = DistributionPartitioner(
         distribution_array=distribution,
         num_partitions=num_partitions,
         num_unique_labels_per_partition=num_unique_labels_per_partition,
-        partition_by="labels",
+        partition_by="label",
         preassigned_num_samples_per_label=preassigned_num_samples_per_label,
-        rescale=rescale_mode,
+        rescale=rescale,
+        shuffle=shuffle,
+        seed=seed,
     )
     partitioner.dataset = dataset
-    partitions: dict[int, Dataset] = {
-        pid: partitioner.load_partition(pid) for pid in range(num_partitions)
-    }
-
-    return partitioner, partitions
+    return partitioner
 
 
-# mypy: disable-error-code="attr-defined"
-@parameterized_class(
-    (
-        "num_partitions",
-        "num_unique_labels_per_partition",
-        "num_samples",
-        "num_unique_labels",
-        "preassigned_num_samples_per_label",
-    ),
+def _load_partitions(
+    partitioner: DistributionPartitioner,
+) -> list[Dataset]:
+    """Load every partition through the public API."""
+    return [
+        partitioner.load_partition(partition_id)
+        for partition_id in range(partitioner.num_partitions)
+    ]
+
+
+@pytest.mark.parametrize(
+    "label_values",
     [
-        (10, 2, 200, 10, 5),
-        (10, 2, 200, 10, 0),
-        (20, 1, 200, 10, 5),
+        pytest.param([0, 1, 2, 3], id="integer"),
+        pytest.param(["bird", "cat", "dog", "fox"], id="string"),
     ],
 )
-# pylint: disable=E1101
-class TestDistributionPartitioner(unittest.TestCase):
-    """Unit tests for DistributionPartitioner."""
+def test_raw_distribution_maps_labels_to_expected_partitions(
+    label_values: list[Label],
+) -> None:
+    """Apply each raw distribution value to its documented label and partition."""
+    dataset = _create_dataset(
+        [3, 7, 11, 15],
+        label_values=label_values,
+    )
+    partitioner = _create_partitioner(
+        dataset,
+        distribution=np.array(
+            [
+                [1, 2],
+                [3, 4],
+                [5, 6],
+                [7, 8],
+            ]
+        ),
+    )
 
-    def test_correct_num_classes_when_partitioned(self) -> None:
-        """Test correct number of unique classes."""
-        _, partitions = _get_partitioner(
-            num_partitions=self.num_partitions,
-            num_unique_labels_per_partition=self.num_unique_labels_per_partition,
-            num_samples=self.num_samples,
-            num_unique_labels=self.num_unique_labels,
-            preassigned_num_samples_per_label=self.preassigned_num_samples_per_label,
-        )
-        unique_classes_per_partition = {
-            pid: np.unique(partition["labels"]) for pid, partition in partitions.items()
-        }
+    partitions = _load_partitions(partitioner)
+    label_counts = [dict(Counter(partition["label"])) for partition in partitions]
+    assigned_row_ids = [
+        row_id for partition in partitions for row_id in partition["row_id"]
+    ]
 
-        for unique_classes in unique_classes_per_partition.values():
-            self.assertEqual(self.num_unique_labels_per_partition, len(unique_classes))
-
-    def test_correct_num_times_classes_sampled_across_partitions(self) -> None:
-        """Test correct number of times each unique class is drawn from distribution."""
-        partitioner, partitions = _get_partitioner(
-            num_partitions=self.num_partitions,
-            num_unique_labels_per_partition=self.num_unique_labels_per_partition,
-            num_samples=self.num_samples,
-            num_unique_labels=self.num_unique_labels,
-            preassigned_num_samples_per_label=self.preassigned_num_samples_per_label,
-        )
-
-        partitioned_distribution: dict[Any, list[Any]] = {
-            label: [] for label in partitioner.dataset.unique("labels")
-        }
-
-        num_columns = (
-            self.num_unique_labels_per_partition
-            * self.num_partitions
-            / self.num_unique_labels
-        )
-        for _, partition in partitions.items():
-            for label in partition.unique("labels"):
-                value_counts = Counter(partition["labels"])
-                partitioned_distribution[label].append(value_counts[label])
-
-        for label in partitioner.dataset.unique("labels"):
-            self.assertEqual(num_columns, len(partitioned_distribution[label]))
-
-    def test_exact_distribution_assignment(self) -> None:
-        """Test that exact distribution is allocated to each class."""
-        partitioner, partitions = _get_partitioner(
-            num_partitions=self.num_partitions,
-            num_unique_labels_per_partition=self.num_unique_labels_per_partition,
-            num_samples=self.num_samples,
-            num_unique_labels=self.num_unique_labels,
-            preassigned_num_samples_per_label=self.preassigned_num_samples_per_label,
-            rescale_mode=False,
-        )
-        partitioned_distribution: dict[Any, list[Any]] = {
-            label: [] for label in partitioner.dataset.unique("labels")
-        }
-
-        for _, partition in partitions.items():
-            for label in partition.unique("labels"):
-                value_counts = Counter(partition["labels"])
-                partitioned_distribution[label].append(value_counts[label])
-
-        for idx, label in enumerate(sorted(partitioner.dataset.unique("labels"))):
-            np.testing.assert_array_equal(
-                partitioner._distribution_array[idx],  # pylint: disable=W0212
-                partitioned_distribution[label],
-            )
+    assert partitioner.num_partitions == 4
+    assert label_counts == [
+        {label_values[0]: 1, label_values[1]: 3},
+        {label_values[1]: 4, label_values[2]: 5},
+        {label_values[2]: 6, label_values[3]: 7},
+        {label_values[3]: 8, label_values[0]: 2},
+    ]
+    assert sorted(assigned_row_ids) == list(range(dataset.num_rows))
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_raw_distribution_repeats_label_cycle_across_partitions() -> None:
+    """Map later distribution buckets after the first complete label cycle."""
+    dataset = _create_dataset([6, 8, 10, 12])
+    partitioner = _create_partitioner(
+        dataset,
+        distribution=np.array(
+            [
+                [1, 5],
+                [2, 6],
+                [3, 7],
+                [4, 8],
+            ]
+        ),
+        num_partitions=8,
+        num_unique_labels_per_partition=1,
+    )
+
+    partitions = _load_partitions(partitioner)
+    label_counts = [dict(Counter(partition["label"])) for partition in partitions]
+    assigned_row_ids = [
+        row_id for partition in partitions for row_id in partition["row_id"]
+    ]
+
+    assert label_counts == [
+        {0: 1},
+        {1: 2},
+        {2: 3},
+        {3: 4},
+        {0: 5},
+        {1: 6},
+        {2: 7},
+        {3: 8},
+    ]
+    assert sorted(assigned_row_ids) == list(range(dataset.num_rows))
+
+
+def test_rescaling_maps_divisible_label_counts_exactly() -> None:
+    """Rescale every label while preserving its partition mapping and all rows."""
+    dataset = _create_dataset([20, 20, 20, 20])
+    partitioner = _create_partitioner(
+        dataset,
+        distribution=np.array([[1, 2]] * 4),
+        preassigned_num_samples_per_label=1,
+        rescale=True,
+    )
+
+    partitions = _load_partitions(partitioner)
+    label_counts = [dict(Counter(partition["label"])) for partition in partitions]
+    assigned_row_ids = [
+        row_id for partition in partitions for row_id in partition["row_id"]
+    ]
+
+    assert label_counts == [
+        {0: 7, 1: 7},
+        {1: 13, 2: 7},
+        {2: 13, 3: 7},
+        {3: 13, 0: 13},
+    ]
+    assert sorted(assigned_row_ids) == list(range(dataset.num_rows))
+
+
+def test_seed_reproduces_and_changes_rounding_remainder_assignment() -> None:
+    """Use the seed for random allocation of rescaling remainders."""
+    dataset = _create_dataset([21, 21, 21, 21])
+    distribution = np.array([[1, 2]] * 4)
+    first = _create_partitioner(
+        dataset,
+        distribution=distribution.copy(),
+        preassigned_num_samples_per_label=1,
+        rescale=True,
+        seed=1,
+    )
+    replay = _create_partitioner(
+        dataset,
+        distribution=distribution.copy(),
+        preassigned_num_samples_per_label=1,
+        rescale=True,
+        seed=1,
+    )
+    different_seed = _create_partitioner(
+        dataset,
+        distribution=distribution.copy(),
+        preassigned_num_samples_per_label=1,
+        rescale=True,
+        seed=2,
+    )
+
+    first_row_ids = [list(partition["row_id"]) for partition in _load_partitions(first)]
+    replay_row_ids = [
+        list(partition["row_id"]) for partition in _load_partitions(replay)
+    ]
+    different_seed_row_ids = [
+        list(partition["row_id"]) for partition in _load_partitions(different_seed)
+    ]
+
+    assert replay_row_ids == first_row_ids
+    assert different_seed_row_ids != first_row_ids
+    assert sorted(row_id for rows in first_row_ids for row_id in rows) == list(
+        range(dataset.num_rows)
+    )
+
+
+@pytest.mark.parametrize("partition_id", [-1, 4])
+def test_partition_id_must_be_in_range(partition_id: int) -> None:
+    """Reject partition IDs outside the configured range."""
+    partitioner = _create_partitioner(
+        _create_dataset([3, 7, 11, 15]),
+        distribution=np.array([[1, 2], [3, 4], [5, 6], [7, 8]]),
+    )
+
+    with pytest.raises(KeyError):
+        partitioner.load_partition(partition_id)
+
+
+def test_distribution_must_be_numpy_array() -> None:
+    """Reject non-NumPy distribution inputs."""
+    partitioner = DistributionPartitioner(
+        distribution_array=[[1, 2]] * 4,  # type: ignore[arg-type]
+        num_partitions=4,
+        num_unique_labels_per_partition=2,
+        partition_by="label",
+        preassigned_num_samples_per_label=0,
+    )
+    partitioner.dataset = _create_dataset([20, 20, 20, 20])
+
+    with pytest.raises(TypeError, match="NumPy array"):
+        partitioner.load_partition(0)
+
+
+def test_distribution_must_be_two_dimensional() -> None:
+    """Reject a distribution without both label and bucket dimensions."""
+    partitioner = _create_partitioner(
+        _create_dataset([20, 20, 20, 20]),
+        distribution=np.array([1, 2, 3, 4]),
+    )
+
+    with pytest.raises(ValueError, match="2-dimensional"):
+        partitioner.load_partition(0)
+
+
+@pytest.mark.parametrize(
+    ("distribution", "message"),
+    [
+        pytest.param(np.ones((3, 2)), "number of rows", id="rows"),
+        pytest.param(np.ones((4, 1)), "number of columns", id="columns"),
+    ],
+)
+def test_distribution_shape_must_match_configuration(
+    distribution: Distribution,
+    message: str,
+) -> None:
+    """Reject distribution dimensions that disagree with labels or buckets."""
+    partitioner = _create_partitioner(
+        _create_dataset([20, 20, 20, 20]),
+        distribution=distribution,
+    )
+
+    with pytest.raises(ValueError, match=message):
+        partitioner.load_partition(0)
+
+
+def test_labels_per_partition_cannot_exceed_available_labels() -> None:
+    """Reject a requested label count larger than the dataset can supply."""
+    partitioner = _create_partitioner(
+        _create_dataset([20, 20, 20, 20]),
+        distribution=np.ones((4, 5)),
+        num_unique_labels_per_partition=5,
+    )
+
+    with pytest.raises(ValueError, match="num_unique_labels_per_partition"):
+        partitioner.load_partition(0)
+
+
+def test_raw_distribution_sums_cannot_exceed_label_counts() -> None:
+    """Reject raw bucket totals larger than the corresponding source label."""
+    partitioner = _create_partitioner(
+        _create_dataset([5, 5, 5, 5]),
+        distribution=np.array([[3, 3]] * 4),
+    )
+
+    with pytest.raises(ValueError, match="distribution array exceeds"):
+        partitioner.load_partition(0)
+
+
+def test_preassigned_samples_must_leave_room_for_every_bucket() -> None:
+    """Reject a preassignment that exhausts a label before rescaling."""
+    partitioner = _create_partitioner(
+        _create_dataset([20, 20, 20, 20]),
+        distribution=np.array([[1, 2]] * 4),
+        preassigned_num_samples_per_label=10,
+        rescale=True,
+    )
+
+    with pytest.raises(ValueError, match="preassigned_num_samples_per_label"):
+        partitioner.load_partition(0)
+
+
+def test_num_partitions_must_be_divisible_by_unique_labels() -> None:
+    """Reject a partition count that cannot repeat the label assignment cycle."""
+    partitioner = _create_partitioner(
+        _create_dataset([20, 20, 20, 20]),
+        distribution=np.ones((4, 2)),
+        num_partitions=5,
+    )
+
+    with pytest.raises(ValueError, match="not divisible"):
+        partitioner.load_partition(0)
+
+
+def test_num_partitions_cannot_exceed_rows() -> None:
+    """Reject configurations with more partitions than source rows."""
+    partitioner = _create_partitioner(
+        _create_dataset([1, 1, 1, 1]),
+        distribution=np.ones((4, 4)),
+        num_partitions=8,
+        rescale=True,
+    )
+
+    with pytest.raises(ValueError, match="number of samples"):
+        partitioner.load_partition(0)
+
+
+def test_partition_column_must_exist() -> None:
+    """Reject a missing label column."""
+    partitioner = DistributionPartitioner(
+        distribution_array=np.ones((2, 2)),
+        num_partitions=2,
+        num_unique_labels_per_partition=2,
+        partition_by="missing",
+        preassigned_num_samples_per_label=0,
+    )
+    partitioner.dataset = Dataset.from_dict({"row_id": list(range(20))})
+
+    with pytest.raises(ValueError, match="missing"):
+        partitioner.load_partition(0)
