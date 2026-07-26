@@ -16,13 +16,15 @@
 # noqa: E501
 # pylint: disable=C0301, R0902, R0913
 from math import floor
-from typing import Literal, cast
+from typing import cast
 
 import numpy as np
 
 import datasets
 from flwr_datasets.partitioner.partitioner import Partitioner
 from flwr_datasets.partitioner.vertical_partitioner_utils import (
+    _VALID_ACTIVE_PARTY_COLUMNS_MODES,
+    _ActivePartyColumnsMode,
     _add_active_party_columns,
     _init_optional_str_or_list_str,
 )
@@ -95,16 +97,7 @@ class VerticalSizePartitioner(Partitioner):
         self,
         partition_sizes: list[int] | list[float],
         active_party_columns: str | list[str] | None = None,
-        active_party_columns_mode: (
-            Literal[
-                "add_to_first",
-                "add_to_last",
-                "create_as_first",
-                "create_as_last",
-                "add_to_all",
-            ]
-            | int
-        ) = "add_to_last",
+        active_party_columns_mode: _ActivePartyColumnsMode = "add_to_last",
         drop_columns: str | list[str] | None = None,
         shared_columns: str | list[str] | None = None,
         shuffle: bool = True,
@@ -243,16 +236,9 @@ class VerticalSizePartitioner(Partitioner):
                 f"overlap. Found {sorted(overlapping_columns)}."
             )
 
-        valid_modes = {
-            "add_to_first",
-            "add_to_last",
-            "create_as_first",
-            "create_as_last",
-            "add_to_all",
-        }
         if not (
             isinstance(self._active_party_columns_mode, int)
-            or self._active_party_columns_mode in valid_modes
+            or self._active_party_columns_mode in _VALID_ACTIVE_PARTY_COLUMNS_MODES
         ):
             raise ValueError(
                 "active_party_columns_mode must be an int or one of "

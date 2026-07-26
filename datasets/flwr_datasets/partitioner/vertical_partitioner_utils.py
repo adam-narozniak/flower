@@ -15,7 +15,28 @@
 """VerticalPartitioner utils.py."""
 # noqa: E501
 # pylint: disable=C0301
-from typing import Any, Literal
+from typing import Any, Literal, TypeAlias
+
+_ActivePartyColumnsMode: TypeAlias = (
+    Literal[
+        "add_to_first",
+        "add_to_last",
+        "create_as_first",
+        "create_as_last",
+        "add_to_all",
+    ]
+    | int
+)
+
+_VALID_ACTIVE_PARTY_COLUMNS_MODES: frozenset[str] = frozenset(
+    {
+        "add_to_first",
+        "add_to_last",
+        "create_as_first",
+        "create_as_last",
+        "add_to_all",
+    }
+)
 
 
 def _list_split(lst: list[Any], num_sublists: int) -> list[list[Any]]:
@@ -49,16 +70,7 @@ def _list_split(lst: list[Any], num_sublists: int) -> list[list[Any]]:
 
 def _add_active_party_columns(  # pylint: disable=R0912
     active_party_columns: str | list[str],
-    active_party_columns_mode: (
-        Literal[
-            "add_to_first",
-            "add_to_last",
-            "create_as_first",
-            "create_as_last",
-            "add_to_all",
-        ]
-        | int
-    ),
+    active_party_columns_mode: _ActivePartyColumnsMode,
     partition_columns: list[list[str]],
 ) -> list[list[str]]:
     """Add active party columns to the partition columns based on the mode.
