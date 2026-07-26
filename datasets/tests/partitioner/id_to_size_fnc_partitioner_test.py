@@ -112,6 +112,20 @@ def test_num_partitions_must_be_positive(num_partitions: int) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "partitioner_factory",
+    [LinearPartitioner, SquarePartitioner, ExponentialPartitioner],
+)
+@pytest.mark.parametrize("num_partitions", [0, -1])
+def test_exported_size_curves_inherit_partition_count_validation(
+    partitioner_factory: PartitionerFactory,
+    num_partitions: int,
+) -> None:
+    """Apply the base partition-count contract to every built-in size curve."""
+    with pytest.raises(ValueError, match="must be greater than zero"):
+        partitioner_factory(num_partitions)
+
+
 def test_every_partition_must_receive_a_sample() -> None:
     """Reject a specification that would create empty partitions."""
     partitioner = _bind_dataset(LinearPartitioner(num_partitions=100), num_rows=10)
