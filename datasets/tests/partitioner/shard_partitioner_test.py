@@ -169,6 +169,30 @@ def test_seed_reproduces_and_changes_shard_assignment() -> None:
     assert _partition_row_ids(different_seed) != first_row_ids
 
 
+def test_load_first_and_num_partitions_first_are_equivalent() -> None:
+    """Keep sorting and seeded preparation independent of the first operation."""
+    dataset = _create_dataset()
+    load_first = _create_partitioner(
+        dataset,
+        num_shards_per_partition=3,
+        shard_size=10,
+        seed=123,
+    )
+    metadata_first = _create_partitioner(
+        dataset,
+        num_shards_per_partition=3,
+        shard_size=10,
+        seed=123,
+    )
+
+    _ = load_first.load_partition(0)
+    assert metadata_first.num_partitions == 3
+
+    assert list(load_first.dataset["label"]) == sorted(dataset["label"])
+    assert list(metadata_first.dataset["label"]) == sorted(dataset["label"])
+    assert _partition_row_ids(load_first) == _partition_row_ids(metadata_first)
+
+
 @pytest.mark.parametrize("partition_id", [-1, 3])
 def test_partition_id_must_be_in_range(partition_id: int) -> None:
     """Reject partition IDs outside the configured range."""
