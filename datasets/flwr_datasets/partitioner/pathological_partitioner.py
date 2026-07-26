@@ -141,19 +141,18 @@ class PathologicalPartitioner(Partitioner):
         # The partitioning is done lazily - only when the first partition is
         # requested. Only the first call creates the indices assignments for all the
         # partition indices.
-        self._check_num_partitions_correctness_if_needed()
         self._determine_partition_id_to_indices_if_needed()
         return self.dataset.select(self._partition_id_to_indices[partition_id])
 
     @property
     def num_partitions(self) -> int:
         """Total number of partitions."""
-        self._check_num_partitions_correctness_if_needed()
         self._determine_partition_id_to_indices_if_needed()
         return self._num_partitions
 
     def _determine_partition_id_to_indices_if_needed(self) -> None:
         """Create an assignment of indices to the partition indices."""
+        self._check_num_partitions_correctness_if_needed()
         if self._partition_id_to_indices_determined:
             return
         self._determine_partition_id_to_unique_labels()

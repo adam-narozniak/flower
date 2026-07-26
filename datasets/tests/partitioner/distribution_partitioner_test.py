@@ -232,6 +232,46 @@ def test_seed_reproduces_and_changes_rounding_remainder_assignment() -> None:
     )
 
 
+def test_load_first_and_num_partitions_first_are_equivalent() -> None:
+    """Keep seeded preparation independent of configuration metadata access."""
+    dataset = _create_dataset([21, 21, 21, 21])
+    distribution = np.array([[1, 2]] * 4)
+    load_first = _create_partitioner(
+        dataset,
+        distribution=distribution.copy(),
+        preassigned_num_samples_per_label=1,
+        rescale=True,
+        seed=123,
+    )
+    metadata_first = _create_partitioner(
+        dataset,
+        distribution=distribution.copy(),
+        preassigned_num_samples_per_label=1,
+        rescale=True,
+        seed=123,
+    )
+
+    _ = load_first.load_partition(0)
+    assert metadata_first.num_partitions == 4
+
+    assert [
+        list(partition["row_id"]) for partition in _load_partitions(load_first)
+    ] == [list(partition["row_id"]) for partition in _load_partitions(metadata_first)]
+
+
+def test_num_partitions_is_available_before_dataset_binding() -> None:
+    """Retain configuration-only partition-count access."""
+    partitioner = DistributionPartitioner(
+        distribution_array=np.ones((4, 2)),
+        num_partitions=4,
+        num_unique_labels_per_partition=2,
+        partition_by="label",
+        preassigned_num_samples_per_label=0,
+    )
+
+    assert partitioner.num_partitions == 4
+
+
 @pytest.mark.parametrize("partition_id", [-1, 4])
 def test_partition_id_must_be_in_range(partition_id: int) -> None:
     """Reject partition IDs outside the configured range."""

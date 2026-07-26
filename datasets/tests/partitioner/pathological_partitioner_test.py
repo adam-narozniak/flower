@@ -166,6 +166,20 @@ def test_random_mode_uses_seeded_class_assignment() -> None:
     assert different_seed_row_ids != first_row_ids
 
 
+def test_load_first_and_num_partitions_first_are_equivalent() -> None:
+    """Keep seeded preparation independent of the first public operation."""
+    dataset = _create_dataset()
+    load_first = _create_partitioner(dataset, seed=123)
+    metadata_first = _create_partitioner(dataset, seed=123)
+
+    _ = load_first.load_partition(0)
+    assert metadata_first.num_partitions == 4
+
+    assert [
+        list(partition["row_id"]) for partition in _load_partitions(load_first)
+    ] == [list(partition["row_id"]) for partition in _load_partitions(metadata_first)]
+
+
 @pytest.mark.parametrize("string_labels", [False, True], ids=["integer", "string"])
 def test_unused_classes_warning_recommends_supported_mode(
     string_labels: bool,
