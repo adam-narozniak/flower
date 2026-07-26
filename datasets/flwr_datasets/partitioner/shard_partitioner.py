@@ -185,18 +185,12 @@ class ShardPartitioner(Partitioner):  # pylint: disable=R0902
         # The partitioning is done lazily - only when the first partition is
         # requested. Only the first call creates the indices assignments for all the
         # partition indices.
-        self._check_num_partitions_correctness_if_needed()
-        self._check_possibility_of_partitions_creation()
-        self._sort_dataset_if_needed()
         self._determine_partition_id_to_indices_if_needed()
         return self.dataset.select(self._partition_id_to_indices[partition_id])
 
     @property
     def num_partitions(self) -> int:
         """Total number of partitions."""
-        self._check_num_partitions_correctness_if_needed()
-        self._check_possibility_of_partitions_creation()
-        self._sort_dataset_if_needed()
         self._determine_partition_id_to_indices_if_needed()
         return self._num_partitions
 
@@ -209,6 +203,10 @@ class ShardPartitioner(Partitioner):  # pylint: disable=R0902
         consecutive samples (if self._keep_incomplete_shard is False, each shard is same
         size).
         """
+        self._check_num_partitions_correctness_if_needed()
+        self._check_possibility_of_partitions_creation()
+        self._sort_dataset_if_needed()
+
         # No need to do anything if that partition_id_to_indices are already determined
         if self._partition_id_to_indices_determined:
             return
