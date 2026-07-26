@@ -19,8 +19,12 @@ from typing import Literal
 
 import pytest
 
-from datasets import Dataset
 from flwr_datasets.partitioner import VerticalEvenPartitioner
+from tests.partitioner.vertical_test_utils import (
+    assert_values_preserved,
+    create_vertical_dataset,
+    load_partitions,
+)
 
 ActiveMode = (
     Literal[
@@ -32,38 +36,6 @@ ActiveMode = (
     ]
     | int
 )
-
-
-def _create_dataset(
-    column_names: list[str],
-    *,
-    num_rows: int = 4,
-) -> Dataset:
-    """Create deterministic columns whose values identify their source."""
-    return Dataset.from_dict(
-        {
-            column_name: [column_index * 100 + row_id for row_id in range(num_rows)]
-            for column_index, column_name in enumerate(column_names)
-        }
-    )
-
-
-def _load_partitions(
-    partitioner: VerticalEvenPartitioner,
-) -> list[Dataset]:
-    """Load every partition through the public API."""
-    return [
-        partitioner.load_partition(partition_id)
-        for partition_id in range(partitioner.num_partitions)
-    ]
-
-
-def _assert_values_preserved(dataset: Dataset, partitions: list[Dataset]) -> None:
-    """Assert each selected column retains every source row and value."""
-    for partition in partitions:
-        assert partition.num_rows == dataset.num_rows
-        for column_name in partition.column_names:
-            assert list(partition[column_name]) == list(dataset[column_name])
 
 
 @pytest.mark.parametrize(
@@ -80,14 +52,14 @@ def test_columns_are_split_evenly_and_values_are_preserved(
     expected_sizes: list[int],
 ) -> None:
     """Assign every column once using balanced, order-preserving groups."""
-    dataset = _create_dataset(column_names)
+    dataset = create_vertical_dataset(column_names)
     partitioner = VerticalEvenPartitioner(
         num_partitions=num_partitions,
         shuffle=False,
     )
     partitioner.dataset = dataset
 
-    partitions = _load_partitions(partitioner)
+    partitions = load_partitions(partitioner)
     assigned_columns = [
         column_name
         for partition in partitions
@@ -97,12 +69,14 @@ def test_columns_are_split_evenly_and_values_are_preserved(
     assert partitioner.num_partitions == num_partitions
     assert [len(partition.column_names) for partition in partitions] == expected_sizes
     assert assigned_columns == column_names
-    _assert_values_preserved(dataset, partitions)
+    assert_values_preserved(dataset, partitions)
 
 
 def test_drop_shared_and_active_columns_compose() -> None:
     """Apply all special-column policies without losing ordinary column values."""
-    dataset = _create_dataset(["f0", "f1", "f2", "f3", "target", "row_id", "drop_me"])
+    dataset = create_vertical_dataset(
+        ["f0", "f1", "f2", "f3", "target", "row_id", "drop_me"]
+    )
     partitioner = VerticalEvenPartitioner(
         num_partitions=2,
         drop_columns=["drop_me"],
@@ -113,14 +87,14 @@ def test_drop_shared_and_active_columns_compose() -> None:
     )
     partitioner.dataset = dataset
 
-    partitions = _load_partitions(partitioner)
+    partitions = load_partitions(partitioner)
 
     assert [partition.column_names for partition in partitions] == [
         ["f0", "f1", "row_id"],
         ["f2", "f3", "target", "row_id"],
     ]
     assert all("drop_me" not in partition.column_names for partition in partitions)
-    _assert_values_preserved(dataset, partitions)
+    assert_values_preserved(dataset, partitions)
 
 
 @pytest.mark.parametrize(
@@ -163,7 +137,7 @@ def test_active_party_modes_place_column_as_requested(
     expected_columns: list[list[str]],
 ) -> None:
     """Produce the complete ordered column schema documented by each mode."""
-    dataset = _create_dataset(["a", "b", "c", "d", "target"])
+    dataset = create_vertical_dataset(["a", "b", "c", "d", "target"])
     partitioner = VerticalEvenPartitioner(
         num_partitions=2,
         active_party_columns="target",
@@ -172,16 +146,16 @@ def test_active_party_modes_place_column_as_requested(
     )
     partitioner.dataset = dataset
 
-    partitions = _load_partitions(partitioner)
+    partitions = load_partitions(partitioner)
 
     assert [partition.column_names for partition in partitions] == expected_columns
-    _assert_values_preserved(dataset, partitions)
+    assert_values_preserved(dataset, partitions)
 
 
 def test_seed_reproduces_and_changes_shuffled_column_groups() -> None:
     """Reproduce one shuffled split while allowing another seed to change it."""
     column_names = [f"feature_{index}" for index in range(9)]
-    dataset = _create_dataset(column_names)
+    dataset = create_vertical_dataset(column_names)
 
     def partition_columns(seed: int) -> list[list[str]]:
         partitioner = VerticalEvenPartitioner(
@@ -190,8 +164,8 @@ def test_seed_reproduces_and_changes_shuffled_column_groups() -> None:
             seed=seed,
         )
         partitioner.dataset = dataset
-        partitions = _load_partitions(partitioner)
-        _assert_values_preserved(dataset, partitions)
+        partitions = load_partitions(partitioner)
+        assert_values_preserved(dataset, partitions)
         return [partition.column_names for partition in partitions]
 
     first = partition_columns(1)
@@ -267,7 +241,7 @@ def test_special_columns_must_exist(
         active_party_columns=active_party_columns,
         shuffle=False,
     )
-    partitioner.dataset = _create_dataset(["a", "b", "c", "d"])
+    partitioner.dataset = create_vertical_dataset(["a", "b", "c", "d"])
 
     with pytest.raises(ValueError, match=message):
         partitioner.load_partition(0)
@@ -282,7 +256,7 @@ def test_integer_active_party_mode_must_be_in_range(mode: int) -> None:
         active_party_columns_mode=mode,
         shuffle=False,
     )
-    partitioner.dataset = _create_dataset(["a", "b", "target"])
+    partitioner.dataset = create_vertical_dataset(["a", "b", "target"])
 
     with pytest.raises(ValueError, match="Invalid partition index"):
         partitioner.load_partition(0)
@@ -295,7 +269,7 @@ def test_partition_id_must_be_in_range(partition_id: int) -> None:
         num_partitions=2,
         shuffle=False,
     )
-    partitioner.dataset = _create_dataset(["a", "b", "c", "d"])
+    partitioner.dataset = create_vertical_dataset(["a", "b", "c", "d"])
 
     with pytest.raises(ValueError, match="Invalid partition_id"):
         partitioner.load_partition(partition_id)
