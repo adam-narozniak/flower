@@ -79,7 +79,7 @@ class GroupedNaturalIdPartitioner(Partitioner):
         self._mode = mode
         self._sort_unique_ids = sort_unique_ids
 
-        if group_size < 0:
+        if group_size <= 0:
             raise ValueError("group_size must be a positive integer")
         self._group_size = group_size
 

@@ -306,5 +306,17 @@ class TestGroupedNaturalIdPartitioner(unittest.TestCase):
         )
 
 
+class TestGroupedNaturalIdPartitionerInitialization(unittest.TestCase):
+    """Test constructor validation independent of grouping mode."""
+
+    def test_zero_group_size_raises(self) -> None:
+        """Reject a group size that would cause division by zero."""
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            GroupedNaturalIdPartitioner(
+                partition_by="natural_id",
+                group_size=0,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
