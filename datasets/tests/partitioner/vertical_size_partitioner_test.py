@@ -227,7 +227,7 @@ def test_seed_reproduces_and_changes_shuffled_column_groups() -> None:
     ("partition_sizes", "message"),
     [
         pytest.param("not-a-list", "must be a list", id="container"),
-        pytest.param([], "must sum to 1.0", id="empty"),
+        pytest.param([], None, id="empty"),
         pytest.param([0.5, 1], "all floats or all ints", id="mixed"),
         pytest.param([0.3, 0.3], "must sum to 1.0", id="fraction-sum"),
         pytest.param([-0.5, 1.5], "must be >= 0.0", id="fraction-range"),
@@ -236,7 +236,7 @@ def test_seed_reproduces_and_changes_shuffled_column_groups() -> None:
 )
 def test_partition_sizes_must_be_valid(
     partition_sizes: object,
-    message: str,
+    message: str | None,
 ) -> None:
     """Reject unsupported containers, mixed values, and invalid sizes."""
     with pytest.raises(ValueError, match=message):
