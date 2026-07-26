@@ -12,253 +12,195 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-"""Divider tests."""
+"""Behavioral tests for Divider."""
 
-import unittest
+from typing import cast
 
-from parameterized import parameterized_class
+import pytest
 
 from datasets import Dataset, DatasetDict
 from flwr_datasets.preprocessor import Divider
 
 
-@parameterized_class(
-    ("divide_config", "divide_split", "drop_remaining_splits", "split_name_to_size"),
-    [
-        # Standard config that sums to one
-        (
-            {"train_1": 0.25, "train_2": 0.75},
-            "train",
-            False,
-            {"train_1": 10, "train_2": 30, "valid": 20, "test": 40},
-        ),
-        # As the first use case but drop the remaining splits
-        (
-            {"train_1": 0.25, "train_2": 0.75},
-            "train",
-            True,
-            {"train_1": 10, "train_2": 30},
-        ),
-        # Split without ratios
-        (
-            {"train_1": 15, "train_2": 25},
-            "train",
-            False,
-            {"train_1": 15, "train_2": 25, "valid": 20, "test": 40},
-        ),
-        # Split does not sum to 1.0
-        (
-            {"a": 0.2, "b": 0.4},
-            "valid",
-            False,
-            {"a": 4, "b": 8, "train": 40, "test": 40},
-        ),
-        # Completely custom names
-        (
-            {"test_a": 0.2, "asdfasdfsa": 0.4},
-            "test",
-            False,
-            {"test_a": 8, "asdfasdfsa": 16, "valid": 20, "train": 40},
-        ),
-        # Mirror copies of the first example but using multiple split
-        (
-            {"train": {"train_1": 0.25, "train_2": 0.75}},
-            None,
-            False,
-            {"train_1": 10, "train_2": 30, "valid": 20, "test": 40},
-        ),
-        # Resplitting multiple splits
-        (
+@pytest.fixture(name="source_dataset")
+def source_dataset_fixture() -> DatasetDict:
+    """Create splits with globally identifiable rows."""
+    return DatasetDict(
+        {
+            "train": Dataset.from_dict({"row_id": list(range(10))}),
+            "valid": Dataset.from_dict({"row_id": list(range(100, 104))}),
+            "test": Dataset.from_dict({"row_id": list(range(200, 202))}),
+        }
+    )
+
+
+def _rows_by_split(dataset: DatasetDict) -> dict[str, list[int]]:
+    """Return row identifiers for every output split."""
+    return {split_name: list(split["row_id"]) for split_name, split in dataset.items()}
+
+
+def test_fractional_sizes_select_exact_contiguous_rows(
+    source_dataset: DatasetDict,
+) -> None:
+    """Preserve source order, retained splits, and an unallocated remainder."""
+    divider = Divider(
+        {"train_first": 0.2, "train_second": 0.5},
+        divide_split="train",
+    )
+
+    result = divider(source_dataset)
+
+    assert _rows_by_split(result) == {
+        "train_first": [0, 1],
+        "train_second": [2, 3, 4, 5, 6],
+        "valid": [100, 101, 102, 103],
+        "test": [200, 201],
+    }
+
+
+def test_integer_sizes_drop_unconfigured_splits(source_dataset: DatasetDict) -> None:
+    """Select exact counts and omit every split not named by the configuration."""
+    divider = Divider(
+        {"first": 3, "second": 2},
+        divide_split="train",
+        drop_remaining_splits=True,
+    )
+
+    result = divider(source_dataset)
+
+    assert _rows_by_split(result) == {
+        "first": [0, 1, 2],
+        "second": [3, 4],
+    }
+
+
+def test_nested_config_divides_multiple_source_splits(
+    source_dataset: DatasetDict,
+) -> None:
+    """Apply each nested mapping to its named source and retain unused splits."""
+    divider = Divider(
+        {
+            "train": {"train_first": 0.3, "train_second": 0.2},
+            "valid": {"valid_first": 0.5, "valid_second": 0.5},
+        }
+    )
+
+    result = divider(source_dataset)
+
+    assert _rows_by_split(result) == {
+        "train_first": [0, 1, 2],
+        "train_second": [3, 4],
+        "valid_first": [100, 101],
+        "valid_second": [102, 103],
+        "test": [200, 201],
+    }
+
+
+def test_infers_source_independently_for_each_single_split_dataset() -> None:
+    """Reuse an implicit divider without retaining a prior dataset's split name."""
+    divider = Divider({"first": 1, "second": 1})
+    alpha = DatasetDict({"alpha": Dataset.from_dict({"row_id": [0, 1]})})
+    beta = DatasetDict({"beta": Dataset.from_dict({"row_id": [2, 3]})})
+
+    first_result = divider(alpha)
+    second_result = divider(beta)
+
+    assert _rows_by_split(first_result) == {"first": [0], "second": [1]}
+    assert _rows_by_split(second_result) == {"first": [2], "second": [3]}
+
+
+def test_consumed_split_name_can_be_reused(source_dataset: DatasetDict) -> None:
+    """Allow replacing a divided source split with an output of the same name."""
+    result = Divider({"train": 0.5}, divide_split="train")(source_dataset)
+
+    assert _rows_by_split(result) == {
+        "train": [0, 1, 2, 3, 4],
+        "valid": [100, 101, 102, 103],
+        "test": [200, 201],
+    }
+
+
+def test_nested_config_warns_when_divide_split_is_also_given() -> None:
+    """Explain that a source selector is ignored for an already nested config."""
+    with pytest.warns(UserWarning, match="will be ignored"):
+        Divider(
+            {"train": {"first": 0.5, "second": 0.5}},
+            divide_split="test",
+        )
+
+
+def test_single_level_config_requires_source_for_multi_split_dataset(
+    source_dataset: DatasetDict,
+) -> None:
+    """Reject an ambiguous source selection through the public error boundary."""
+    with pytest.raises(ValueError, match="`divide_split`"):
+        Divider({"first": 1})(source_dataset)
+
+
+def test_output_cannot_collide_with_retained_split(
+    source_dataset: DatasetDict,
+) -> None:
+    """Reject an output name already used by a split that remains in the result."""
+    divider = Divider({"valid": 0.5}, divide_split="train")
+
+    with pytest.raises(ValueError, match="duplicated"):
+        divider(source_dataset)
+
+
+def test_nested_outputs_must_have_unique_names() -> None:
+    """Reject one output name assigned from more than one source split."""
+    with pytest.raises(ValueError, match="contains duplicates"):
+        Divider(
             {
-                "train": {"train_1": 0.25, "train_2": 0.75},
-                "valid": {"valid_1": 0.4, "valid_2": 0.6},
-            },
-            None,
-            False,
-            {"train_1": 10, "train_2": 30, "valid_1": 8, "valid_2": 12, "test": 40},
-        ),
+                "train": {"shared": 0.5},
+                "valid": {"shared": 0.5},
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("divide_config", "message"),
+    [
+        ({"first": 0.0}, "greater than 0"),
+        ({"first": 1.1}, "smaller or equal to 1"),
+        ({"first": 0.6, "second": 0.5}, "sum of the fractions"),
     ],
 )
-class TestDivider(unittest.TestCase):
-    """Divider tests."""
+def test_rejects_invalid_fraction_sizes(
+    source_dataset: DatasetDict,
+    divide_config: dict[str, float],
+    message: str,
+) -> None:
+    """Require positive fractions no greater than one in total."""
+    divider = Divider(divide_config, divide_split="train")
 
-    divide_config: (
-        dict[str, float]
-        | dict[str, int]
-        | dict[str, dict[str, float]]
-        | dict[str, dict[str, int]]
-    )
-    divide_split: str
-    drop_remaining_splits: bool
-    split_name_to_size: dict[str, int]
-
-    def setUp(self) -> None:
-        """Set up the dataset with 3 splits for tests."""
-        self.dataset_dict = DatasetDict(
-            {
-                "train": Dataset.from_dict({"data": list(range(40))}),
-                "valid": Dataset.from_dict({"data": list(range(40, 60))}),
-                "test": Dataset.from_dict({"data": list(range(60, 100))}),
-            }
-        )
-
-    def test_resplitting_correct_new_split_names(self) -> None:
-        """Test if resplitting produces requested new splits."""
-        divider = Divider(
-            self.divide_config, self.divide_split, self.drop_remaining_splits
-        )
-        resplit_dataset = divider(self.dataset_dict)
-        new_keys = set(resplit_dataset.keys())
-        self.assertEqual(set(self.split_name_to_size.keys()), new_keys)
-
-    def test_resplitting_correct_new_split_sizes(self) -> None:
-        """Test if resplitting produces correct sizes of splits."""
-        divider = Divider(
-            self.divide_config, self.divide_split, self.drop_remaining_splits
-        )
-        resplit_dataset = divider(self.dataset_dict)
-        split_to_size = {
-            split_name: len(split) for split_name, split in resplit_dataset.items()
-        }
-        self.assertEqual(self.split_name_to_size, split_to_size)
+    with pytest.raises(ValueError, match=message):
+        divider(source_dataset)
 
 
-class TestDividerSplitInference(unittest.TestCase):
-    """Tests for selecting the split used by a single-level configuration."""
+def test_rejects_integer_total_larger_than_source(
+    source_dataset: DatasetDict,
+) -> None:
+    """Reject requested sample counts that exceed the selected source."""
+    divider = Divider({"first": 6, "second": 5}, divide_split="train")
 
-    def test_infers_the_only_dataset_split(self) -> None:
-        """Infer the source split when the dataset contains exactly one split."""
-        dataset_dict = DatasetDict({"only": Dataset.from_dict({"data": [0, 1, 2, 3]})})
-
-        result = Divider({"first": 2, "second": 2})(dataset_dict)
-
-        self.assertEqual(list(result["first"]["data"]), [0, 1])
-        self.assertEqual(list(result["second"]["data"]), [2, 3])
-
-    def test_requires_divide_split_for_a_multi_split_dataset(self) -> None:
-        """Reject an ambiguous single-level configuration with a public error."""
-        dataset_dict = DatasetDict(
-            {
-                "train": Dataset.from_dict({"data": [0, 1]}),
-                "test": Dataset.from_dict({"data": [2, 3]}),
-            }
-        )
-
-        with self.assertRaisesRegex(ValueError, "`divide_split`"):
-            _ = Divider({"first": 1})(dataset_dict)
-
-    def test_inference_is_reusable_across_different_split_names(self) -> None:
-        """Infer the source independently each time the divider is called."""
-        divider = Divider({"first": 1, "second": 1})
-        first_dataset = DatasetDict({"alpha": Dataset.from_dict({"data": [0, 1]})})
-        second_dataset = DatasetDict({"beta": Dataset.from_dict({"data": [2, 3]})})
-
-        first_result = divider(first_dataset)
-        second_result = divider(second_dataset)
-
-        self.assertEqual(list(first_result["first"]["data"]), [0])
-        self.assertEqual(list(first_result["second"]["data"]), [1])
-        self.assertEqual(list(second_result["first"]["data"]), [2])
-        self.assertEqual(list(second_result["second"]["data"]), [3])
+    with pytest.raises(ValueError, match="sum of the sample numbers"):
+        divider(source_dataset)
 
 
-class TestDividerIncorrectUseCases(unittest.TestCase):
-    """Divider tests."""
+def test_rejects_size_that_would_create_empty_output(
+    source_dataset: DatasetDict,
+) -> None:
+    """Reject a fraction that rounds down to an empty dataset."""
+    divider = Divider({"first": 0.01}, divide_split="train")
 
-    def setUp(self) -> None:
-        """Set up the dataset with 3 splits for tests."""
-        self.dataset_dict = DatasetDict(
-            {
-                "train": Dataset.from_dict({"data": list(range(40))}),
-                "valid": Dataset.from_dict({"data": list(range(40, 60))}),
-                "test": Dataset.from_dict({"data": list(range(60, 100))}),
-            }
-        )
-
-    def test_doubling_names_in_config(self) -> None:
-        """Test if resplitting raises when the same name in config is detected."""
-        divide_config = {"train": {"new_train": 0.5}, "valid": {"new_train": 0.3}}
-        divide_split = None
-        drop_remaining_splits = False
-
-        with self.assertRaises(ValueError):
-            divider = Divider(divide_config, divide_split, drop_remaining_splits)
-            _ = divider(self.dataset_dict)
-
-    def test_duplicate_names_in_config_and_dataset_split_names_multisplit(self) -> None:
-        """Test if resplitting raises when the name collides with the old name."""
-        divide_config = {"train": {"valid": 0.5}}
-        divide_split = None
-        drop_remaining_splits = False
-        divider = Divider(divide_config, divide_split, drop_remaining_splits)
-        with self.assertRaises(ValueError):
-            _ = divider(self.dataset_dict)
-
-    def test_duplicate_names_in_config_and_dataset_split_names_single_split(
-        self,
-    ) -> None:
-        """Test if resplitting raises when the name collides with the old name."""
-        divide_config = {"valid": 0.5}
-        divide_split = "train"
-        drop_remaining_splits = False
-        divider = Divider(divide_config, divide_split, drop_remaining_splits)
-        with self.assertRaises(ValueError):
-            _ = divider(self.dataset_dict)
-
-    def test_fraction_sum_up_to_more_than_one_multisplit(self) -> None:
-        """Test if resplitting raises when fractions sum up to > 1.0 ."""
-        divide_config = {"train": {"train_1": 0.5, "train_2": 0.7}}
-        divide_split = None
-        drop_remaining_splits = False
-        divider = Divider(divide_config, divide_split, drop_remaining_splits)
-        with self.assertRaises(ValueError):
-            _ = divider(self.dataset_dict)
-
-    def test_fraction_sum_up_to_more_than_one_single_split(self) -> None:
-        """Test if resplitting raises when fractions sum up to > 1.0 ."""
-        divide_config = {"train_1": 0.5, "train_2": 0.7}
-        divide_split = "train"
-        drop_remaining_splits = False
-        divider = Divider(divide_config, divide_split, drop_remaining_splits)
-        with self.assertRaises(ValueError):
-            _ = divider(self.dataset_dict)
-
-    def test_sample_sizes_sum_up_to_more_than_dataset_size_single_split(self) -> None:
-        """Test if resplitting raises when samples size sum up to > len(dataset) ."""
-        divide_config = {"train": {"train_1": 20, "train_2": 25}}
-        divide_split = None
-        drop_remaining_splits = False
-        divider = Divider(divide_config, divide_split, drop_remaining_splits)
-        with self.assertRaises(ValueError):
-            _ = divider(self.dataset_dict)
-
-    def test_sample_sizes_sum_up_to_more_than_dataset_size_multisplit(self) -> None:
-        """Test if resplitting raises when samples size sum up to > len(dataset) ."""
-        divide_config = {"train_1": 20, "train_2": 25}
-        divide_split = "train"
-        drop_remaining_splits = False
-        divider = Divider(divide_config, divide_split, drop_remaining_splits)
-        with self.assertRaises(ValueError):
-            _ = divider(self.dataset_dict)
-
-    def test_too_small_size_values_create_empty_dataset_single_split(self) -> None:
-        """Test if resplitting raises when fraction creates empty dataset."""
-        divide_config = {"train": {"train_1": 0.2, "train_2": 0.0001}}
-        divide_split = None
-        drop_remaining_splits = False
-        divider = Divider(divide_config, divide_split, drop_remaining_splits)
-        with self.assertRaises(ValueError):
-            _ = divider(self.dataset_dict)
-
-    def test_too_small_size_values_create_empty_dataset_multisplit(self) -> None:
-        """Test if resplitting raises when fraction creates empty dataset."""
-        divide_config = {"train_1": 0.2, "train_2": 0.0001}
-        divide_split = "train"
-        drop_remaining_splits = False
-        divider = Divider(divide_config, divide_split, drop_remaining_splits)
-        with self.assertRaises(ValueError):
-            _ = divider(self.dataset_dict)
+    with pytest.raises(ValueError, match="size 0"):
+        divider(source_dataset)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_rejects_mixed_integer_and_fraction_sizes() -> None:
+    """Reject a dynamically supplied config with inconsistent size units."""
+    invalid_config = cast(dict[str, float], {"first": 1, "second": 0.5})
+
+    with pytest.raises(ValueError, match="does not match required type"):
+        Divider(invalid_config)
