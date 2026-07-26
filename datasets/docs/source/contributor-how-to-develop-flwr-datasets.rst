@@ -16,13 +16,21 @@ Setup
 
    Use ``uv sync --frozen --all-extras`` to ensure ``uv.lock`` is not modified.
 
-Run checks (formatting + unit tests)
-------------------------------------
+Run checks (formatting + local tests)
+-------------------------------------
 
 .. code-block:: bash
 
    cd datasets
    uv run ./dev/test.sh
+
+The default test run is self-contained. To run compatibility tests that access
+live external datasets:
+
+.. code-block:: bash
+
+   cd datasets
+   uv run python -m pytest -m external
 
 Format
 ------
