@@ -33,7 +33,10 @@ from flwr_datasets.partitioner import (
     ShardPartitioner,
 )
 from flwr_datasets.preprocessor.divider import Divider
-from tests.mock_utils import _load_mocked_dataset_dict_by_partial_download
+from tests.mock_utils import (
+    _load_mocked_dataset,
+    _load_mocked_dataset_dict_by_partial_download,
+)
 
 mocked_by_partial_download_datasets = [
     "flwrlabs/pacs",
@@ -50,6 +53,13 @@ natural_id_datasets = [
 mocked_natural_id_datasets = [
     "flwrlabs/ucf101",
     "flwrlabs/ambient-acoustic-context",
+]
+
+_LOCAL_SCHEMA_CASES = [
+    ("image_and_class_labels", "cifar100", "", 100),
+    ("image_and_label", "svhn", "cropped_digits", 10),
+    ("text_and_nullable_values", "sentiment140", "", 30),
+    ("nested_audio_and_class_label", "speech_commands", "v0.01", 10),
 ]
 
 
@@ -122,6 +132,37 @@ class FederatedDatasetLocalContractTest(unittest.TestCase):
         self.assertEqual(sorted(len(partition) for partition in partitions), [3, 3, 4])
         self.assertEqual(sorted(assigned_ids), list(self.dataset["train"]["id"]))
 
+    @parameterized.expand(  # type: ignore
+        _LOCAL_SCHEMA_CASES,
+    )
+    def test_partition_preserves_hugging_face_schema(
+        self,
+        _: str,
+        dataset_name: str,
+        subset: str,
+        num_rows: int,
+    ) -> None:
+        """Preserve encoded and nested Hugging Face features in a partition."""
+        dataset = _load_mocked_dataset(
+            dataset_name=dataset_name,
+            num_rows=[num_rows],
+            split_names=["train"],
+            subset=subset,
+        )
+        self.mock_load_dataset.return_value = dataset
+        fds = FederatedDataset(
+            dataset=dataset_name,
+            subset=subset or None,
+            partitioners={"train": 2},
+            shuffle=False,
+        )
+
+        partition = fds.load_partition(0)
+
+        self.assertGreater(len(partition), 0)
+        self.assertEqual(partition.column_names, dataset["train"].column_names)
+        self.assertEqual(partition.features, dataset["train"].features)
+
     def test_load_split_returns_requested_content(self) -> None:
         """Return the requested split without substituting another split."""
         fds = FederatedDataset(
@@ -171,13 +212,18 @@ class FederatedDatasetLocalContractTest(unittest.TestCase):
         )
 
         full = fds.load_split("full")
-        first_partition = fds.load_partition(0, "full")
+        partitions = [
+            fds.load_partition(partition_id, "full") for partition_id in range(3)
+        ]
+        assigned_ids = [
+            row_id for partition in partitions for row_id in list(partition["id"])
+        ]
 
         self.assertEqual(
             list(full["id"]),
             list(self.dataset["train"]["id"]) + list(self.dataset["test"]["id"]),
         )
-        self.assertTrue(set(first_partition["id"]).issubset(set(full["id"])))
+        self.assertEqual(sorted(assigned_ids), sorted(full["id"]))
 
     def test_callable_preprocessor_result_is_exposed(self) -> None:
         """Expose the DatasetDict returned by a callable preprocessor."""
@@ -744,7 +790,7 @@ class IncorrectUsageFederatedDatasets(unittest.TestCase):
             preprocessor={"full": ("train", "test")},
             shuffle=False,
         )
-        with self.assertRaisesRegex(ValueError, r"\['full'\]"):
+        with self.assertRaisesRegex(ValueError, "is not present"):
             fds.load_partition(0, "train")
 
     @patch("flwr_datasets.federated_dataset.datasets.load_dataset")
