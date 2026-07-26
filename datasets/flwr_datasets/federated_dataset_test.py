@@ -517,6 +517,27 @@ class NaturalIdPartitionerIntegrationTest(unittest.TestCase):
 class IncorrectUsageFederatedDatasets(unittest.TestCase):
     """Test incorrect usages in FederatedDatasets."""
 
+    @patch("datasets.load_dataset")
+    def test_rejects_partitioner_bound_to_another_dataset(
+        self, mock_load_dataset: Mock
+    ) -> None:
+        """Reject a partitioner whose dataset differs from the FDS split."""
+        old_dataset = Dataset.from_dict({"id": ["old-0", "old-1"]})
+        new_dataset = Dataset.from_dict({"id": ["new-0", "new-1"]})
+        mock_load_dataset.return_value = DatasetDict({"train": new_dataset})
+        partitioner = IidPartitioner(num_partitions=2)
+        partitioner.dataset = old_dataset
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"train": partitioner},
+            shuffle=False,
+        )
+
+        with self.assertRaisesRegex(
+            ValueError, "already assigned to a different dataset"
+        ):
+            fds.load_partition(0)
+
     def test_no_partitioner_for_split(self) -> None:
         """Test using load_partition with missing partitioner."""
         dataset_fds = FederatedDataset(dataset="mnist", partitioners={"train": 100})

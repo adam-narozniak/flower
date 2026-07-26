@@ -282,8 +282,17 @@ class FederatedDataset:
         """
         if self._dataset is None:
             raise ValueError("Dataset is not loaded yet.")
-        if not self._partitioners[split].is_dataset_assigned():
-            self._partitioners[split].dataset = self._dataset[split]
+        partitioner = self._partitioners[split]
+        dataset = self._dataset[split]
+        if partitioner.is_dataset_assigned():
+            if partitioner.dataset is not dataset:
+                raise ValueError(
+                    f"The partitioner for split '{split}' is already assigned to a "
+                    "different dataset. Use a separate partitioner instance for each "
+                    "FederatedDataset."
+                )
+            return
+        partitioner.dataset = dataset
 
     def _prepare_dataset(self) -> None:
         """Prepare the dataset (prior to partitioning) by download, shuffle, replit.
