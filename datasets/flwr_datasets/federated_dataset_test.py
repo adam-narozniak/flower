@@ -30,7 +30,12 @@ from flwr_datasets.mock_utils_test import (
     _load_mocked_dataset,
     _load_mocked_dataset_dict_by_partial_download,
 )
-from flwr_datasets.partitioner import IidPartitioner, NaturalIdPartitioner, Partitioner
+from flwr_datasets.partitioner import (
+    IidPartitioner,
+    NaturalIdPartitioner,
+    Partitioner,
+    ShardPartitioner,
+)
 from flwr_datasets.preprocessor.divider import Divider
 
 mocked_datasets = ["cifar100", "svhn", "sentiment140", "speech_commands"]
@@ -379,6 +384,32 @@ class PartitionersSpecificationForFederatedDatasets(unittest.TestCase):
 
     dataset_name = "cifar10"
     test_split = "test"
+
+    @patch("datasets.load_dataset")
+    def test_reuses_binding_after_partitioner_replaces_working_dataset(
+        self, mock_load_dataset: Mock
+    ) -> None:
+        """Allow repeated FDS calls after a partitioner transforms its dataset."""
+        dataset = Dataset.from_dict({"label": [1, 0, 1, 0], "id": list(range(4))})
+        mock_load_dataset.return_value = DatasetDict({"train": dataset})
+        partitioner = ShardPartitioner(
+            num_partitions=2,
+            partition_by="label",
+            num_shards_per_partition=1,
+            shard_size=2,
+            shuffle=False,
+            seed=42,
+        )
+        fds = FederatedDataset(
+            dataset="does-not-matter",
+            partitioners={"train": partitioner},
+            shuffle=False,
+        )
+
+        first_load = fds.load_partition(0)
+        second_load = fds.load_partition(0)
+
+        self.assertEqual(first_load["id"], second_load["id"])
 
     def test_dict_of_partitioners_passes_partitioners(self) -> None:
         """Test if partitioners are passed directly (no recreation)."""

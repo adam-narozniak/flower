@@ -124,6 +124,7 @@ class FederatedDataset:
             partitioners
         )
         self._check_partitioners_correctness()
+        self._partitioner_dataset_bindings: dict[str, tuple[Partitioner, Dataset]] = {}
         self._shuffle = shuffle
         self._seed = seed
         #  _dataset is prepared lazily on the first call to `load_partition`
@@ -276,14 +277,16 @@ class FederatedDataset:
             )
 
     def _assign_dataset_to_partitioner(self, split: str) -> None:
-        """Assign the corresponding split of the dataset to the partitioner.
-
-        Assign only if the dataset is not assigned yet.
-        """
+        """Assign the corresponding split or verify its existing binding."""
         if self._dataset is None:
             raise ValueError("Dataset is not loaded yet.")
         partitioner = self._partitioners[split]
         dataset = self._dataset[split]
+        binding = self._partitioner_dataset_bindings.get(split)
+        if binding is not None:
+            bound_partitioner, bound_dataset = binding
+            if bound_partitioner is partitioner and bound_dataset is dataset:
+                return
         if partitioner.is_dataset_assigned():
             if partitioner.dataset is not dataset:
                 raise ValueError(
@@ -291,8 +294,9 @@ class FederatedDataset:
                     "different dataset. Use a separate partitioner instance for each "
                     "FederatedDataset."
                 )
-            return
-        partitioner.dataset = dataset
+        else:
+            partitioner.dataset = dataset
+        self._partitioner_dataset_bindings[split] = (partitioner, dataset)
 
     def _prepare_dataset(self) -> None:
         """Prepare the dataset (prior to partitioning) by download, shuffle, replit.
