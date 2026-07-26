@@ -348,8 +348,8 @@ Plan persistence and cache invariants
 #. A saved plan is a reproducibility artifact. A cache is only a policy for
    finding and reusing such artifacts.
 #. The cache key includes validated recipe identity, prepared-input identity,
-   preprocessing and order identity, implementation identity, plan format, and
-   concrete randomness.
+   preprocessing and order identity, stable strategy and algorithm compatibility
+   identities, plan format, and concrete randomness.
 #. A Hugging Face fingerprint can contribute to input identity, but no
    backend-private fingerprint becomes the universal Flower contract.
 #. A descriptor states the strength of its identity evidence. Exact cross-run
@@ -363,8 +363,9 @@ Plan persistence and cache invariants
    rule.
 #. Publication uses immutable content-addressed blobs and atomically replaces
    only a manifest or pointer. A blob referenced by an older manifest is never
-   overwritten. Missing or corrupt artifacts are cache misses, not partially
-   valid results.
+   overwritten. An opportunistic lookup treats missing or corrupt artifacts as
+   cache misses. Explicit plan loading or replay fails precisely instead of
+   silently recomputing a different result.
 
 Possible directions
 -------------------
@@ -668,6 +669,22 @@ The common model must reject values that the supported syntaxes cannot
 normalize identically, including non-finite floating-point values, non-string
 mapping keys, and language-specific object tags.
 
+Normalization must preserve schema meaning, not merely source-language numeric
+types. The current ``VerticalSizePartitioner``, for example, interprets
+``list[int]`` as column counts and ``list[float]`` as fractions. An untagged
+``[1]``/``[1.0]`` union is unsafe because RFC 8785 canonicalizes both numbers
+as ``1``. The portable model must normalize them to distinct tagged variants
+before canonicalization, for example:
+
+.. code-block:: text
+
+   {"kind": "column-counts", "values": [1]}
+   {"kind": "fractions", "values": [1]}
+
+The discriminator, not the spelling of the number, preserves the semantic
+difference. Mixed or otherwise ambiguous numeric variants should fail strict
+validation.
+
 Scikit-learn's estimator discipline is a useful Python precedent: constructor
 parameters are retained unchanged, are discoverable through a public parameter
 API, and are separated from fitted state. Flower should adopt that discipline
@@ -800,10 +817,14 @@ An illustrative plan manifest is:
      },
      "implementation": {
        "provider": "flwr-datasets",
-       "version": "x.y.z",
+       "strategy": "dirichlet",
+       "package_version": "x.y.z",
        "algorithm_version": 1
      },
      "randomness": {
+       "provider": "numpy",
+       "generator_api": "Generator",
+       "generator_compatibility": "numpy-2.3.1",
        "bit_generator": "PCG64",
        "resolved_seed": 42
      },
@@ -842,6 +863,13 @@ Golden plan vectors should make that obligation testable. The package version
 is recorded as provenance but should not by itself invalidate every strategy's
 cache.
 
+The RNG compatibility identity covers the generator operations used by the
+strategy, not just its bit generator. Initially this may need to pin the exact
+NumPy version. It can name a broader tested range only when golden vectors prove
+that the relevant operations are stable, or be replaced by a Flower-owned
+versioned RNG contract. ``PCG64``'s stable integer stream alone does not make
+NumPy ``Generator`` distribution and shuffle methods version-stable.
+
 Cache identity
 ~~~~~~~~~~~~~~
 
@@ -854,9 +882,10 @@ The future cache key should derive from explicit validated inputs:
        recipe schema and effective recipe,
        prepared dataset identity and ordered schema,
        preprocessing and row-order identity,
-       implementation and algorithm version,
+       strategy provider and stable type ID,
+       algorithm version,
        plan format version,
-       RNG algorithm and concrete seed
+       RNG provider, compatibility identity, bit generator, and concrete seed
    )
 
 Hugging Face Datasets demonstrates the value of transform fingerprints and
@@ -871,6 +900,11 @@ after every blob is durable. A blob referenced by an older manifest must never
 be overwritten. Relative references are resolved from the manifest location;
 absolute paths and ``..`` traversal are rejected unless a separate explicit URI
 policy allows them.
+
+Cache lookup and explicit replay have different failure policies. Opportunistic
+lookup may report an invalid artifact as a miss and recompute. Loading a named
+plan for exact replay must raise a precise missing, checksum, compatibility, or
+validation error and must never fall back to recomputation.
 
 Checksums detect corruption but do not authenticate an attacker who can replace
 both manifest and blobs; artifact signatures are outside this proposal's scope.
@@ -1020,7 +1054,8 @@ The plan cache is ready when:
 * manifest-relative references resolve identically in every loader and
   relocation is tested;
 * corrupt, incomplete, moved, or mismatched artifacts have deterministic
-  behavior;
+  behavior: opportunistic lookup misses, while explicit replay fails without
+  recomputation;
 * public tests prove reuse through behavior rather than private readiness
   flags.
 
