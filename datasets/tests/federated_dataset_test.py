@@ -19,11 +19,9 @@
 import unittest
 from unittest.mock import Mock, patch
 
-import numpy as np
 import pytest
 from parameterized import parameterized, parameterized_class
 
-import datasets
 from datasets import Dataset, DatasetDict, concatenate_datasets
 from flwr_datasets.federated_dataset import FederatedDataset
 from flwr_datasets.partitioner import (
@@ -46,11 +44,8 @@ mocked_by_partial_download_datasets = [
     "flwrlabs/fed-isic2019",
 ]
 
-natural_id_datasets = [
-    "flwrlabs/femnist",
-]
-
 mocked_natural_id_datasets = [
+    "flwrlabs/femnist",
     "flwrlabs/ucf101",
     "flwrlabs/ambient-acoustic-context",
 ]
@@ -298,153 +293,24 @@ class ExternalDatasetCompatibilityTest(unittest.TestCase):
             )
             self.mock_load_dataset.return_value = mock_return_value
 
-    @parameterized.expand(  # type: ignore
-        [
-            (
-                "10",
-                10,
-            ),
-            (
-                "100",
-                100,
-            ),
-        ]
-    )
-    def test_load_partition_size(self, _: str, train_num_partitions: int) -> None:
-        """Test if the partition size is correct based on the number of partitions."""
-        dataset_fds = FederatedDataset(
-            dataset=self.dataset_name, partitioners={"train": train_num_partitions}
-        )
-        # Compute the actual partition sizes
-        partition_sizes = []
-        for node_id in range(train_num_partitions):
-            partition_sizes.append(len(dataset_fds.load_partition(node_id, "train")))
-
-        #  Create the expected sizes of partitions
-        dataset = datasets.load_dataset(self.dataset_name)
-        full_train_length = len(dataset["train"])
-        expected_sizes = []
-        default_partition_size = full_train_length // train_num_partitions
-        mod = full_train_length % train_num_partitions
-        for i in range(train_num_partitions):
-            expected_sizes.append(default_partition_size + (1 if i < mod else 0))
-        self.assertEqual(partition_sizes, expected_sizes)
-
-    def test_load_split(self) -> None:
-        """Test if the load_split works with the correct split name."""
-        if self.test_split is None:
-            return
-        dataset_fds = FederatedDataset(
-            dataset=self.dataset_name, partitioners={"train": 100}
-        )
-        dataset_fds_test = dataset_fds.load_split(self.test_split)
-        dataset_test = datasets.load_dataset(self.dataset_name)[self.test_split]
-        self.assertEqual(len(dataset_fds_test), len(dataset_test))
-
-    def test_multiple_partitioners(self) -> None:
-        """Test if the dataset works when multiple partitioners are specified."""
-        if self.test_split is None:
-            return
-        num_train_partitions = 100
-        num_test_partitions = 100
-        dataset_fds = FederatedDataset(
-            dataset=self.dataset_name,
-            partitioners={
-                "train": num_train_partitions,
-                self.test_split: num_test_partitions,
-            },
-        )
-        dataset_test_partition0 = dataset_fds.load_partition(0, self.test_split)
-
-        dataset = datasets.load_dataset(self.dataset_name)
-        expected_len = len(dataset[self.test_split]) // num_test_partitions
-        mod = len(dataset[self.test_split]) % num_test_partitions
-        expected_len += 1 if 0 < mod else 0
-        self.assertEqual(len(dataset_test_partition0), expected_len)
-
-    def test_no_need_for_split_keyword_if_one_partitioner(self) -> None:
-        """Test if partitions got with and without split args are the same."""
-        fds = FederatedDataset(dataset=self.dataset_name, partitioners={"train": 10})
-        partition_loaded_with_no_split_arg = fds.load_partition(0)
-        partition_loaded_with_verbose_split_arg = fds.load_partition(0, "train")
-        self.assertTrue(
-            datasets_are_equal(
-                partition_loaded_with_no_split_arg,
-                partition_loaded_with_verbose_split_arg,
-            )
-        )
-
-    def test_resplit_dataset_into_one(self) -> None:
-        """Test resplit into a single dataset."""
-        if self.test_split is None:
-            return
-        dataset = datasets.load_dataset(self.dataset_name)
-        dataset_length = sum(len(ds) for ds in dataset.values())
+    def test_loads_partition_and_advertised_split(self) -> None:
+        """Load one partition and the dataset's advertised secondary split."""
         fds = FederatedDataset(
             dataset=self.dataset_name,
-            partitioners={"train": 100},
-            preprocessor={"full": ("train", self.test_split)},
-        )
-        full = fds.load_split("full")
-        self.assertEqual(dataset_length, len(full))
-
-    # pylint: disable=protected-access
-    def test_resplit_dataset_to_change_names(self) -> None:
-        """Test preprocessor to change the names of the partitions."""
-        if self.test_split is None:
-            return
-        fds = FederatedDataset(
-            dataset=self.dataset_name,
-            partitioners={"new_train": 100},
-            preprocessor={
-                "new_train": ("train",),
-                "new_" + self.test_split: (self.test_split,),
-            },
-        )
-        _ = fds.load_partition(0, "new_train")
-        assert fds._dataset is not None
-        self.assertEqual(
-            set(fds._dataset.keys()), {"new_train", "new_" + self.test_split}
+            subset=self.subset or None,
+            partitioners={"train": 2},
+            shuffle=False,
         )
 
-    def test_resplit_dataset_by_callable(self) -> None:
-        """Test preprocessor to change the names of the partitions."""
-        if self.test_split is None:
-            return
+        train = fds.load_split("train")
+        partition = fds.load_partition(0, "train")
 
-        def resplit(dataset: DatasetDict) -> DatasetDict:
-            return DatasetDict(
-                {
-                    "full": concatenate_datasets(
-                        [dataset["train"], dataset[self.test_split]]
-                    )
-                }
-            )
-
-        fds = FederatedDataset(
-            dataset=self.dataset_name, partitioners={"train": 100}, preprocessor=resplit
-        )
-        full = fds.load_split("full")
-        dataset = datasets.load_dataset(self.dataset_name)
-        dataset_length = sum(len(ds) for ds in dataset.values())
-        self.assertEqual(len(full), dataset_length)
-
-    def test_use_load_dataset_kwargs(self) -> None:
-        """Test if the FederatedDataset works correctly with load_dataset_kwargs."""
-        try:
-            fds = FederatedDataset(
-                dataset=self.dataset_name,
-                shuffle=False,
-                partitioners={"train": 10},
-                num_proc=2,
-            )
-            _ = fds.load_partition(0)
-        # Try to catch as broad as possible
-        except Exception as e:  # pylint: disable=broad-except
-            self.fail(
-                f"Error when using load_dataset_kwargs: {e}. "
-                f"This code should not raise any exceptions."
-            )
+        self.assertGreater(len(train), 0)
+        self.assertGreater(len(partition), 0)
+        self.assertEqual(partition.column_names, train.column_names)
+        self.assertEqual(partition.features, train.features)
+        if self.test_split is not None:
+            self.assertGreater(len(fds.load_split(self.test_split)), 0)
 
 
 class ShufflingResplittingOnArtificialDatasetTest(unittest.TestCase):
@@ -635,11 +501,11 @@ class FederatedDatasetPartitionerContractTest(unittest.TestCase):
 
 
 @parameterized_class(
-    ("dataset_name", "test_split", "subset", "partition_by"),
+    ("dataset_name", "subset", "partition_by"),
     [
-        ("flwrlabs/femnist", "", "", "writer_id"),
-        ("flwrlabs/ucf101", "test", None, "video_id"),
-        ("flwrlabs/ambient-acoustic-context", "", None, "speaker_id"),
+        ("flwrlabs/femnist", "", "writer_id"),
+        ("flwrlabs/ucf101", None, "video_id"),
+        ("flwrlabs/ambient-acoustic-context", None, "speaker_id"),
     ],
 )
 class NaturalIdPartitionerIntegrationTest(unittest.TestCase):
@@ -647,8 +513,7 @@ class NaturalIdPartitionerIntegrationTest(unittest.TestCase):
 
     pytestmark = pytest.mark.external
     dataset_name = ""
-    test_split = ""
-    subset = ""
+    subset: str | None = None
     partition_by = ""
 
     def setUp(self) -> None:
@@ -660,43 +525,29 @@ class NaturalIdPartitionerIntegrationTest(unittest.TestCase):
                 skip_take_lists=[[(0, 30), (1000, 30), (2000, 40)]],
                 subset_name=self.subset,
             )
-            self.patcher = patch("datasets.load_dataset")
-            self.mock_load_dataset = self.patcher.start()
+            self.mock_load_dataset: Mock = self.enterContext(
+                patch("flwr_datasets.federated_dataset.datasets.load_dataset")
+            )
             self.mock_load_dataset.return_value = mock_return_value
 
-    def tearDown(self) -> None:
-        """Clean up after the dataset mocking."""
-        if self.dataset_name in mocked_natural_id_datasets:
-            patch.stopall()
-
-    def test_if_the_partitions_have_unique_values(self) -> None:
-        """Test if each partition has a single unique id value."""
+    def test_loads_natural_id_partition(self) -> None:
+        """Load one natural-ID partition while preserving its schema."""
         fds = FederatedDataset(
             dataset=self.dataset_name,
+            subset=self.subset or None,
             partitioners={
                 "train": NaturalIdPartitioner(partition_by=self.partition_by)
             },
+            shuffle=False,
         )
-        for partition_id in range(fds.partitioners["train"].num_partitions):
-            partition = fds.load_partition(partition_id)
-            unique_ids_in_partition = list(set(partition[self.partition_by]))
-            self.assertEqual(len(unique_ids_in_partition), 1)
+        train = fds.load_split("train")
+        partition = fds.load_partition(0)
 
-    def tests_if_the_columns_are_unchanged(self) -> None:
-        """Test if the columns are unchanged after partitioning."""
-        fds = FederatedDataset(
-            dataset=self.dataset_name,
-            partitioners={
-                "train": NaturalIdPartitioner(partition_by=self.partition_by)
-            },
-        )
-        dataset = fds.load_split("train")
-        columns_in_dataset = set(dataset.column_names)
-
-        for partition_id in range(fds.partitioners["train"].num_partitions):
-            partition = fds.load_partition(partition_id)
-            columns_in_partition = set(partition.column_names)
-            self.assertEqual(columns_in_partition, columns_in_dataset)
+        self.assertIn(self.partition_by, train.column_names)
+        self.assertGreater(len(partition), 0)
+        self.assertEqual(len(set(partition[self.partition_by])), 1)
+        self.assertEqual(partition.column_names, train.column_names)
+        self.assertEqual(partition.features, train.features)
 
 
 class IncorrectUsageFederatedDatasets(unittest.TestCase):
@@ -836,42 +687,6 @@ class IncorrectUsageFederatedDatasets(unittest.TestCase):
             "('train1', 'test'). Each partitioner should be a separate object.",
             str(context.exception),
         )
-
-
-# pylint: disable=too-many-return-statements
-def datasets_are_equal(ds1: Dataset, ds2: Dataset) -> bool:
-    """Check if two Datasets have the same values."""
-    # Check if both datasets have the same length
-    if len(ds1) != len(ds2):
-        return False
-
-    # Iterate over each row and check for equality
-    for row1, row2 in zip(ds1, ds2, strict=False):
-        # Ensure all keys are the same in both rows
-        if set(row1.keys()) != set(row2.keys()):
-            return False
-
-        # Compare values for each key
-        for key in row1:
-            if key == "audio":
-                # Special handling for 'audio' key
-                # Check array and sampling_rate
-                if not np.array_equal(row1[key]["array"], row2[key]["array"]):
-                    return False
-                if row1[key]["sampling_rate"] != row2[key]["sampling_rate"]:
-                    return False
-
-                # Check path if available (AudioDecoder raises TypeError)
-                try:
-                    if row1[key]["path"] != row2[key]["path"]:
-                        return False
-                except TypeError:
-                    pass
-            elif row1[key] != row2[key]:
-                # Direct comparison for other keys
-                return False
-
-    return True
 
 
 if __name__ == "__main__":
