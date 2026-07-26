@@ -40,7 +40,7 @@ class VerticalEvenPartitioner(Partitioner):
     ----------
     num_partitions : int
         Number of partitions to create.
-    active_party_column : Optional[Union[str, list[str]]]
+    active_party_columns : Optional[Union[str, list[str]]]
         Column(s) (typically representing labels) associated with the
         "active party" (which can be the server).
     active_party_columns_mode : Union[Literal[["add_to_first", "add_to_last", "create_as_first", "create_as_last", "add_to_all"], int]
@@ -181,7 +181,7 @@ class VerticalEvenPartitioner(Partitioner):
 
     def _validate_parameters_in_init(self) -> None:
         if self._num_partitions < 1:
-            raise ValueError("`column_distribution` as int must be >= 1.")
+            raise ValueError("`num_partitions` must be greater than or equal to 1.")
 
         valid_modes = {
             "add_to_first",
@@ -195,7 +195,7 @@ class VerticalEvenPartitioner(Partitioner):
             or self._active_party_columns_mode in valid_modes
         ):
             raise ValueError(
-                "`active_party_column_mode` must be an int or one of "
+                "`active_party_columns_mode` must be an int or one of "
                 "'add_to_first', 'add_to_last', 'create_as_first', 'create_as_last', "
                 "'add_to_all'."
             )

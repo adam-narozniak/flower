@@ -37,12 +37,12 @@ class TestVerticalEvenPartitioner(unittest.TestCase):
 
     def test_init_with_invalid_num_partitions(self) -> None:
         """Test that initializing with an invalid number of partitions."""
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "`num_partitions`"):
             VerticalEvenPartitioner(num_partitions=0)
 
     def test_init_with_invalid_active_party_mode(self) -> None:
         """Test initialization with invalid active_party_columns_mode."""
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "`active_party_columns_mode`"):
             VerticalEvenPartitioner(
                 num_partitions=2,
                 active_party_columns_mode="invalid_mode",  # type: ignore[arg-type]

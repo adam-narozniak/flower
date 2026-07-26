@@ -32,7 +32,7 @@ class VerticalSizePartitioner(Partitioner):
     """Creates vertical partitions by splitting features (columns) based on sizes.
 
     The sizes refer to the number of columns after the `drop_columns` are
-    dropped. `shared_columns` and `active_party_column` are excluded and
+    dropped. `shared_columns` and `active_party_columns` are excluded and
     added only after the size-based division.
 
     Enables selection of "active party" column(s) and placement into
